@@ -30,6 +30,9 @@ public sealed class HeartbeatRunner
     private readonly HeartbeatRuntimeState
         _runtimeState;
 
+    private readonly AgentRuntimeGate
+        _runtimeGate;
+
     private readonly ILogger<HeartbeatRunner>
         _logger;
 
@@ -38,6 +41,7 @@ public sealed class HeartbeatRunner
         MachineIdentityProvider machineIdentityProvider,
         IOptions<AgentOptions> options,
         HeartbeatRuntimeState runtimeState,
+        AgentRuntimeGate runtimeGate,
         ILogger<HeartbeatRunner> logger
     )
     {
@@ -52,6 +56,9 @@ public sealed class HeartbeatRunner
 
         _runtimeState =
             runtimeState;
+
+        _runtimeGate =
+            runtimeGate;
 
         _logger =
             logger;
@@ -121,6 +128,10 @@ public sealed class HeartbeatRunner
                     heartbeatResponse
                 );
 
+                _runtimeGate.SetActive(
+                    heartbeatResponse.RuntimeActive
+                );
+
                 nextHeartbeatSeconds =
                     NormalizeHeartbeatInterval(
                         heartbeatResponse
@@ -178,10 +189,12 @@ public sealed class HeartbeatRunner
                     .IsCancellationRequested
             )
             {
+                _runtimeGate.SetActive(false);
                 throw;
             }
             catch
             {
+                _runtimeGate.SetActive(false);
                 _runtimeState.RecordFailure();
 
                 throw;

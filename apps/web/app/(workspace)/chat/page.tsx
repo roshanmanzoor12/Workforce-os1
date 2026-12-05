@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { UserAvatar } from "@/components/account/user-avatar";
 
@@ -2072,11 +2072,11 @@ function ConversationThread({
       return;
     }
 
-    const module = await import(
+    const voiceMessagesModule = await import(
       "@/services/voice-messages.service"
     );
 
-    const recorder = await module.startVoiceRecording(
+    const recorder = await voiceMessagesModule.startVoiceRecording(
       conversationId,
     );
 

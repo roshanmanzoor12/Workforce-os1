@@ -17,6 +17,7 @@ from .api_schemas import (
 from .catalog_service import BillingCatalogService
 from .enums import SubscriptionStatus
 from .plans import PlanCode
+from .workspace_billing import device_limit
 from .payment_policy import effective_status
 from .exemptions import is_billing_exempt
 from .repository import BillingRepository
@@ -75,6 +76,7 @@ class BillingAPIService:
                     member_limit_per_workspace=(
                         plan.member_limit_per_workspace
                     ),
+                    device_limit=device_limit(plan.code),
                     monitoring_enabled=(
                         plan.monitoring_enabled
                     ),

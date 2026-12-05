@@ -28,6 +28,9 @@ public static class NativeHostProxy
                 FileName =
                     agentExecutable,
 
+                WorkingDirectory =
+                    Path.GetDirectoryName(Path.GetFullPath(agentExecutable))!,
+
                 Arguments =
                     "--website-tracking-native-host",
 

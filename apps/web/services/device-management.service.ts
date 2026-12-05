@@ -131,7 +131,28 @@ async function revokeActivationCode(
 }
 
 
+
+export type DeviceCapacity = {
+  workspace_id: string;
+  plan_code: string;
+  subscription_status: string;
+  licensed_slots: number | null;
+  registered_devices: number;
+  available_slots: number | null;
+  account_available_slots?: number | null;
+  workspace_registered_devices?: number;
+  workspace_allocated_slots?: number | null;
+  allocation_enabled?: boolean;
+  can_enroll: boolean;
+  billing_exempt: boolean;
+};
+
+async function getDeviceCapacity(workspaceId: string): Promise<DeviceCapacity> {
+  return api.get<DeviceCapacity>(`/workspaces/${workspaceId}/devices/capacity`);
+}
+
 export const deviceManagementService = {
+  getDeviceCapacity,
   listDevices,
 
   assignDevice,
@@ -144,3 +165,4 @@ export const deviceManagementService = {
 
   revokeActivationCode,
 };
+

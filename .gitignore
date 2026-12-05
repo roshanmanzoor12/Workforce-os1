@@ -200,3 +200,82 @@ runtime-lifecycle-fix/
 /LIVE-SCREEN-INTEGRATION-SOURCE.txt
 /LiveScreen-*.txt
 /WORKFORCE_FRONTEND_MASTER_HANDOFF.txt
+
+# ==========================================
+# WorkforceOS - Local Runtime Exclusions
+# ==========================================
+
+# Installed database tools
+/tools/postgresql16/
+/tools/redis/
+/tools/minio/
+
+# Local database data and backups
+/db-backups/
+/db/
+/onboarding-backups/
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+*.rdb
+
+# Generated source exports
+/Final-Source-*/
+/_gpt_exports/
+/workforce-context/
+/PROJECT-FILE-TREE.txt
+/BACKEND-CURRENT.txt
+/FRONTEND-CURRENT.txt
+
+# Audit and runtime evidence
+/AUDIT-*.json
+/evidence/
+/logs/
+/runtime-data/
+
+# Generated dependencies
+**/node_modules/
+**/.next/
+**/.next-*/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/bin/
+**/obj/
+**/coverage/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/dist/
+**/build/
+/artifacts/
+*.tsbuildinfo
+
+# Local secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.pfx
+*.p12
+**/credentials.json
+**/secrets.json
+**/appsettings.json
+**/appsettings.*.json
+!**/appsettings.example.json
+
+# Temporary files
+*.bak
+*.backup-*
+*.log
+*.zip
+*.rar
+*.7z
+*.exe
+*.dll
+*.pdb
+

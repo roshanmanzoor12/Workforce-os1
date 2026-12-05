@@ -1,9 +1,10 @@
 
 "use client";
 import { SavedScreenSharingSetting } from "@/components/monitoring/saved-screen-sharing-setting";
+import { WorkRuntimeStatus } from "@/components/monitoring/work-runtime-status";
 
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,7 +17,7 @@ import {
 
 import { api } from "@/lib/api/client";
 import { useWorkspace } from "@/contexts/workspace-context";
-import { monitoringService } from "@/services/monitoring.service";
+import { getAuthSession } from "@/lib/auth/session";
 
 type ConsentState = {
   required: boolean;
@@ -30,6 +31,7 @@ export function MonitoringConsentGate() {
     user,
     permissions,
     navigationView,
+    mode,
     loading: workspaceLoading,
   } = useWorkspace();
 
@@ -41,99 +43,85 @@ export function MonitoringConsentGate() {
       permissions.includes("monitoring.all.read")
     );
 
-  const [consent, setConsent] =
-    useState<ConsentState | null>(null);
+  if (workspaceLoading || mode !== "workspace" || !workspaceId || !user || !eligible) return null;
+  // Never display another account/workspace's cached consent, even for one render.
+  return <ScopedConsent key={`${user.id}:${workspaceId}`} workspaceId={workspaceId} userId={user.id} />;
+}
 
+function ScopedConsent({ workspaceId, userId }: { workspaceId: string; userId: string }) {
+  const [consent, setConsent] = useState<ConsentState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-
+  const generation = useRef(0);
+  const busy = useRef(false);
+  const dismissed = useRef(false);
+  const currentToken = useCallback(() => {
+    const auth = getAuthSession();
+    return auth?.user?.id === userId ? auth.accessToken : undefined;
+  }, [userId]);
   const loadConsent = useCallback(async () => {
-    if (!workspaceId || !user || !eligible) {
-      setConsent(null);
-      setLoading(false);
-      return;
-    }
-
+    if (busy.current) return;
+    const revision = ++generation.current;
+    const token = currentToken();
+    if (!token) { setConsent(null); setLoading(false); setError("Sign in again to load monitoring permissions."); return; }
     setLoading(true);
     setError("");
-
     try {
-      const result = await api.get<ConsentState>(
-        `/workspaces/${workspaceId}/monitoring/consent`
-      );
-
+      const result = await api.get<ConsentState>(`/workspaces/${workspaceId}/monitoring/consent`,
+        { token, retryOnUnauthorized: false });
+      if (revision !== generation.current || !currentToken()) return;
+      if (typeof result.granted !== "boolean" || typeof result.required !== "boolean" || typeof result.policy_version !== "string") throw new Error("Invalid permission response.");
       setConsent(result);
-      setDialogOpen(!result.granted && !dismissed);
-    } catch (cause) {
+      setDialogOpen(!result.granted && !dismissed.current);
+    } catch {
+      if (revision !== generation.current || !currentToken()) return;
       setConsent(null);
       setDialogOpen(false);
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to load monitoring permission."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceId, user?.id, eligible, dismissed]);
-
+      setError("Unable to load monitoring permission. Retry or sign in again.");
+    } finally { if (revision === generation.current) setLoading(false); }
+  }, [workspaceId, currentToken]);
   useEffect(() => {
-    setDismissed(false);
-    setSettingsOpen(false);
-    setConsent(null);
-  }, [workspaceId, user?.id]);
-
-  useEffect(() => {
-    if (!workspaceLoading) {
-      void loadConsent();
-    }
-  }, [workspaceLoading, loadConsent]);
+    void loadConsent();
+    return () => { generation.current++; };
+  }, [loadConsent]);
 
   async function save(granted: boolean) {
-    if (!workspaceId || saving) return;
-
+    if (busy.current || loading || !consent) return;
+    const token = currentToken();
+    if (!token) return;
+    busy.current = true;
+    const revision = ++generation.current;
     setSaving(true);
     setError("");
-
     try {
-      await monitoringService.saveScreenConsent(
-        workspaceId,
-        granted
-      );
-
-      setConsent((current) => ({
-        required: !granted,
-        granted,
-        policy_version: current?.policy_version || "v1",
-      }));
-
+      const result = await api.post<{ granted: boolean; policy_version: string }>(
+        `/workspaces/${workspaceId}/monitoring/consent`, { granted, source: "native_agent" },
+        { token, retryOnUnauthorized: false });
+      if (revision !== generation.current || !currentToken()) return;
+      if (result.granted !== granted || typeof result.policy_version !== "string") throw new Error("Permission update was not confirmed.");
+      setConsent({ required: !result.granted, granted: result.granted, policy_version: result.policy_version });
       setDialogOpen(false);
       setSettingsOpen(false);
-      setDismissed(false);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to save your monitoring preference."
-      );
+      dismissed.current = true;
+    } catch {
+      if (revision !== generation.current || !currentToken()) return;
+      setConsent(null);
+      setDialogOpen(false);
+      setSettingsOpen(false);
+      setError("Permission update not confirmed. Reload the server status before trying again.");
     } finally {
-      setSaving(false);
+      busy.current = false;
+      if (revision === generation.current) setSaving(false);
     }
   }
 
-  if (
-    workspaceLoading ||
-    loading ||
-    !workspaceId ||
-    !user ||
-    !eligible
-  ) {
-    return null;
+  if (!consent) {
+    return <button type="button" className="mc-settings-trigger" style={{position:"static",padding:10}} disabled={loading} title={error || "Loading monitoring permissions"} onClick={() => void loadConsent()}>
+      {loading ? "Checking monitoring permission…" : "Monitoring permission unknown — retry"}
+    </button>;
   }
 
   return (
@@ -142,8 +130,9 @@ export function MonitoringConsentGate() {
         <button
           type="button"
           className="mc-settings-trigger"
+          style={{ position: "static", margin: 0, transform: "none", whiteSpace: "nowrap" }}
           aria-label="Monitoring permission settings"
-          title="Monitoring permission settings"
+          title="Saved monitoring preference, not an active work or screen-sharing session"
           onClick={() => {
             setSettingsOpen(true);
             setDialogOpen(false);
@@ -175,10 +164,11 @@ export function MonitoringConsentGate() {
                 type="button"
                 className="mc-close"
                 aria-label="Close"
+                disabled={saving}
                 onClick={() => {
                   setDialogOpen(false);
                   setSettingsOpen(false);
-                  setDismissed(true);
+                  dismissed.current = true;
                 }}
               >
                 <X size={19} />
@@ -197,6 +187,8 @@ export function MonitoringConsentGate() {
               This preference is remembered for your
               workspace account until you change it.
             </p>
+
+            {settingsOpen && <WorkRuntimeStatus workspaceId={workspaceId} userId={userId} />}
 
             <div className="mc-setting">
               <div className="mc-setting-icon">
@@ -228,11 +220,10 @@ export function MonitoringConsentGate() {
               </div>
 
               <div className="mc-setting-content">
-                <strong>Allow live-screen requests</strong>
+                <strong>Allow disclosed work monitoring and live-screen requests</strong>
                 <small>
-                  Remember this preference for future
-                  sessions. You will still be shown when
-                  an actual screen-sharing session starts.
+                  This is the workspace monitoring consent, not permission to capture your screen.
+                  Each screen-sharing session requires a separate approval.
                 </small>
               </div>
 
@@ -245,7 +236,7 @@ export function MonitoringConsentGate() {
                 }
                 role="switch"
                 aria-checked={Boolean(consent?.granted)}
-                aria-label="Allow live-screen requests"
+                aria-label="Allow disclosed work monitoring and live-screen requests"
                 disabled={saving}
                 onClick={() =>
                   void save(!Boolean(consent?.granted))
@@ -282,7 +273,7 @@ export function MonitoringConsentGate() {
                 onClick={() => {
                   setDialogOpen(false);
                   setSettingsOpen(false);
-                  setDismissed(true);
+                  dismissed.current = true;
                 }}
               >
                 {settingsOpen ? "Close" : "Not now"}

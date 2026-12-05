@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using WorkforceOS.Agent.Runtime;
 
 namespace WorkforceOS.Agent.WebsiteTracking;
 
@@ -26,12 +27,16 @@ public sealed class
         >
         _logger;
 
+    private readonly AgentRuntimeGate
+        _runtimeGate;
+
     public WebsiteTrackingBackendReportingWorker(
         WebsiteTrackingObservationQueue queue,
         WebsiteTrackingBackendReporter reporter,
         IOptions<
             WebsiteTrackingOptions
         > options,
+        AgentRuntimeGate runtimeGate,
         ILogger<
             WebsiteTrackingBackendReportingWorker
         > logger
@@ -45,6 +50,9 @@ public sealed class
 
         _options =
             options.Value;
+
+        _runtimeGate =
+            runtimeGate;
 
         _logger =
             logger;
@@ -78,6 +86,17 @@ public sealed class
         {
             try
             {
+                if (
+                    !_runtimeGate.IsActive ||
+                    observation.ObservedAt < DateTimeOffset.UtcNow.AddSeconds(-60) ||
+                    observation.ObservedAt > DateTimeOffset.UtcNow.AddSeconds(5) ||
+                    !await LocalObservationPermission.CheckAsync(stoppingToken)
+                )
+                {
+                    // Discard this queued observation; do not wait or retry it on a later grant.
+                    continue;
+                }
+
                 WebsiteTrackingReportResult result =
                     await _reporter.ReportAsync(
                         observation,

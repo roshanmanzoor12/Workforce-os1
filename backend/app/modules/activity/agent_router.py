@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.modules.agent_runtime.ingestion_guard import require_work_ingestion
+
 import logging
 
 from fastapi import (
@@ -85,6 +87,7 @@ async def report_device_activity_state(
         authenticated_device.database_name,
         cluster_key=authenticated_device.cluster_key,
     ) as session:
+        await require_work_ingestion(session, authenticated_device, payload.observed_at)
         activity_service = ActivityService(
             session
         )

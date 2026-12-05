@@ -1,4 +1,5 @@
 using WorkforceOS.Agent.Security;
+using WorkforceOS.Agent.Runtime;
 
 namespace WorkforceOS.Agent.AppTracking;
 
@@ -13,15 +14,19 @@ public sealed class AppTrackingBackendReportingWorker
 
     private readonly ILogger<AppTrackingBackendReportingWorker> _logger;
 
+    private readonly AgentRuntimeGate _runtimeGate;
+
     public AppTrackingBackendReportingWorker(
         AppTrackingBackendReporter reporter,
         DeviceCredentialStore credentialStore,
         AppTrackingOptions options,
+        AgentRuntimeGate runtimeGate,
         ILogger<AppTrackingBackendReportingWorker> logger)
     {
         _reporter = reporter;
         _credentialStore = credentialStore;
         _options = options;
+        _runtimeGate = runtimeGate;
         _logger = logger;
     }
 
@@ -52,12 +57,17 @@ public sealed class AppTrackingBackendReportingWorker
                     await _credentialStore.LoadAsync(
                         stoppingToken);
 
-                if (credentials is not null)
+                if (credentials is not null && _runtimeGate.IsActive &&
+                    await LocalObservationPermission.CheckAsync(stoppingToken))
                 {
                     await _reporter.ReportLatestAsync(
                         credentials.DeviceUuid,
                         credentials.DeviceSecret,
                         stoppingToken);
+                }
+                else
+                {
+                    _reporter.DiscardPending();
                 }
             }
             catch (OperationCanceledException)

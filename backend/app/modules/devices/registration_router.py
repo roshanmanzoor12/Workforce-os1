@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from typing import Annotated
+import logging
+
+_REGISTRATION_LOG = logging.getLogger("workforceos.registration_boundary")
 
 from fastapi import (
     APIRouter,
@@ -13,6 +16,8 @@ from app.core.database import get_control_db
 from app.modules.devices.registration_service import (
     DeviceRegistrationService,
 )
+from app.modules.devices.credential_schemas import DeviceAuthenticationRequest
+from pydantic import BaseModel
 from app.modules.devices.schemas import (
     DeviceRegistrationRequest,
     DeviceRegistrationResponse,
@@ -124,9 +129,35 @@ async def register_device(
     returned once, and is not stored plaintext by the backend.
     """
 
-    return await service.register_device(
-        payload
-    )
+    # Safe instrumentation only. Do NOT log payload, activation_code,
+    # agent_identifier, secrets, request headers, traceback or DB SQL parameters.
+    _REGISTRATION_LOG.info("device_registration_boundary_received")
+    try:
+        result = await service.register_device(payload)
+    except Exception as exc:
+        _REGISTRATION_LOG.warning(
+            "device_registration_boundary_rejected exception=%s status=%s code=%s sqlstate=%s",
+            type(exc).__name__,
+            getattr(exc, "status_code", 500),
+            getattr(exc, "code", "UNEXPECTED_ERROR"),
+            getattr(getattr(exc, "orig", None), "sqlstate", None) or "none",
+        )
+        raise
+    _REGISTRATION_LOG.info("device_registration_boundary_completed")
+    return result
+
+
+class RecoveryConfirmation(BaseModel):
+    confirmed: bool
+
+
+@router.post("/confirm-recovery", response_model=RecoveryConfirmation)
+async def confirm_existing_device_recovery(
+    payload: DeviceAuthenticationRequest,
+    service: DeviceRegistrationServiceDependency,
+) -> RecoveryConfirmation:
+    confirmed = await service.confirm_recovery(payload)
+    return RecoveryConfirmation(confirmed=confirmed)
 
 
 # =========================================================

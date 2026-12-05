@@ -25,11 +25,14 @@ public sealed class AgentWorker
     private readonly AgentOptions
         _options;
 
+    private readonly HeartbeatRuntimeState _heartbeatState;
+
     public AgentWorker(
         ILogger<AgentWorker> logger,
         EnrollmentService enrollmentService,
         HeartbeatRunner heartbeatRunner,
-        IOptions<AgentOptions> options
+        IOptions<AgentOptions> options,
+        HeartbeatRuntimeState heartbeatState
     )
     {
         _logger =
@@ -43,6 +46,7 @@ public sealed class AgentWorker
 
         _options =
             options.Value;
+        _heartbeatState = heartbeatState;
     }
 
     protected override async Task ExecuteAsync(
@@ -91,9 +95,6 @@ public sealed class AgentWorker
                     continue;
                 }
 
-                consecutiveFailures =
-                    0;
-
                 _logger.LogInformation(
                     "Starting WorkforceOS heartbeat runtime for device {DeviceUuid}.",
                     credentials.DeviceUuid
@@ -113,7 +114,8 @@ public sealed class AgentWorker
                 or HttpStatusCode.Forbidden
             )
             {
-                consecutiveFailures++;
+                consecutiveFailures = _heartbeatState.GetSnapshot().HasSuccessfulHeartbeat
+                    ? 1 : Math.Min(consecutiveFailures + 1, 21);
 
                 TimeSpan delay =
                     GetRetryDelay(
@@ -135,7 +137,8 @@ public sealed class AgentWorker
                 WorkforceApiException exception
             )
             {
-                consecutiveFailures++;
+                consecutiveFailures = _heartbeatState.GetSnapshot().HasSuccessfulHeartbeat
+                    ? 1 : Math.Min(consecutiveFailures + 1, 21);
 
                 TimeSpan delay =
                     GetRetryDelay(
@@ -157,7 +160,8 @@ public sealed class AgentWorker
                 HttpRequestException exception
             )
             {
-                consecutiveFailures++;
+                consecutiveFailures = _heartbeatState.GetSnapshot().HasSuccessfulHeartbeat
+                    ? 1 : Math.Min(consecutiveFailures + 1, 21);
 
                 TimeSpan delay =
                     GetRetryDelay(
@@ -188,7 +192,8 @@ public sealed class AgentWorker
                 OperationCanceledException exception
             )
             {
-                consecutiveFailures++;
+                consecutiveFailures = _heartbeatState.GetSnapshot().HasSuccessfulHeartbeat
+                    ? 1 : Math.Min(consecutiveFailures + 1, 21);
 
                 TimeSpan delay =
                     GetRetryDelay(
@@ -210,7 +215,8 @@ public sealed class AgentWorker
                 Exception exception
             )
             {
-                consecutiveFailures++;
+                consecutiveFailures = _heartbeatState.GetSnapshot().HasSuccessfulHeartbeat
+                    ? 1 : Math.Min(consecutiveFailures + 1, 21);
 
                 TimeSpan delay =
                     GetRetryDelay(

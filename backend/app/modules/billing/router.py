@@ -123,3 +123,32 @@ __all__ = [
 from .payments_router import router as payments_router
 
 router.include_router(payments_router)
+
+
+
+# WFOS_UNIFIED_V11: only the authenticated account owner's own billing totals.
+@router.get("/device-capacity")
+async def account_device_capacity(db: ControlDB, current_user: VerifiedUser):
+    from .workspace_billing import count_devices, account_device_entitlement
+    owner = current_user.id
+    code, status, exempt, limit = await account_device_entitlement(db, owner)
+    total = await count_devices(db, owner)
+    active = status.value in {"active", "trialing"}
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"plan": code.value, "subscription_status": status.value, "registered_devices": total, "device_limit": limit, "available_devices": None if limit is None else max(0, limit-total), "billing_exempt": exempt, "can_enroll_within_account_cap": exempt or (active and limit is not None and total < limit)}, headers={"Cache-Control": "no-store"})
+
+
+# Account owner is always derived from authenticated user, never client input.
+from .device_allocations import AllocationInput, allocation_state, publish_allocation
+
+@router.get("/device-allocations")
+async def read_device_allocations(db: ControlDB, current_user: VerifiedUser):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(await allocation_state(db, current_user.id), headers={"Cache-Control": "no-store"})
+
+@router.put("/device-allocations")
+async def update_device_allocations(payload: AllocationInput, db: ControlDB, current_user: VerifiedUser):
+    from fastapi.responses import JSONResponse
+    state = await publish_allocation(db, current_user.id, payload)
+    await db.commit()
+    return JSONResponse(state, headers={"Cache-Control": "no-store"})

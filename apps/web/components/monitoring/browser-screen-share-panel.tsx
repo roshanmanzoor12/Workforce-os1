@@ -151,24 +151,30 @@ export default function BrowserScreenSharePanel({
     }
 
     let active = true;
+    // WFOS_V5_BROWSER_POLL: stop repeated requests to an unavailable optional inbox.
+    let inboxUnavailable = false;
+    let polling = false;
 
     async function poll() {
-      if (busyRef.current) {
+      if (busyRef.current || polling || !active) {
         return;
       }
 
+      polling = true;
       try {
-        if (!owner) {
-          const response = await api.get<{ requests: Room[] }>(
-            `${base}/inbox`
-          );
-
-          if (active) {
-            setPending(
-              response.requests.filter(
-                (request) => request.status === "pending"
-              )
-            );
+        if (!owner && !inboxUnavailable) {
+          try {
+            const response = await api.get<{ requests: Room[] }>(`${base}/inbox`);
+            if (active) setPending(response.requests.filter(request => request.status === "pending"));
+          } catch (error: unknown) {
+            const status = typeof error === "object" && error !== null && "status" in error
+              ? error.status : undefined;
+            if (status !== 404 && status !== 405) throw error;
+            inboxUnavailable = true;
+            if (active) {
+              setPending([]);
+              console.warn("WorkforceOS optional browser-share inbox unavailable; reload after deployment repair.");
+            }
           }
         }
 
@@ -252,6 +258,8 @@ export default function BrowserScreenSharePanel({
               : "Connection error"
           );
         }
+      } finally {
+        polling = false;
       }
     }
 

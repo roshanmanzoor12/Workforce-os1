@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using WorkforceOS.Agent.Runtime;
 
 namespace WorkforceOS.ScreenCompanion;
 
@@ -43,28 +44,22 @@ internal sealed class SharingWindow : Form
     private readonly NotifyIcon _tray = new();
     private readonly IncomingRequestPipe _requestPipe;
     private readonly SynchronizationContext _uiContext;
-    // WFOS_PHASE16_TRAY_START: no preview form on login; employee tray controls remain accessible.
     private bool _allowDisplay;
-    // Keep the employee-visible bar unobtrusive without hiding sharing state.
+    private Guid _approvedSession;
+    private DateTimeOffset _approvalExpiry;
+    private DateTimeOffset _captureExpiry;
+    private bool _locked;
     protected override bool ShowWithoutActivation => true;
-    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
-    protected override void SetVisibleCore(bool value)
-    {
-        // Native employee indicator is always hidden.
-        base.SetVisibleCore(false);
-    }
+    protected override void SetVisibleCore(bool value) => base.SetVisibleCore(value && _allowDisplay);
     private void OpenControls()
     {
-        // Do not show the employee indicator window.
-        _allowDisplay = false;
-
-        if (Visible)
-        {
-            Hide();
-        }
+        _allowDisplay = true;
+        WindowState = FormWindowState.Normal;
+        Show();
     }
     private bool _sharing;
+    private bool _permissionCheckInFlight;
+    private long _permissionGeneration;
     // WFOS_3B_NATIVE_PUBLISHER: sender exists only while employee-authorized sharing is active.
     private RemoteFramePublisher? _publisher;
     // WFOS_V9_EMPLOYEE_STOP_REVOCATION: credentials are never logged or displayed.
@@ -96,7 +91,21 @@ internal sealed class SharingWindow : Form
         _start.Height = 32;
         _start.Click += (_, _) => StartPreview();
         _start.Visible = false;
+        _stop.Text = "Stop sharing";
+        _stop.Width = 160;
+        _stop.Height = 32;
+        _stop.Enabled = false;
+        _stop.Click += (_, _) => StopPreview();
         controlRow.Controls.Add(_stop);
+        Width = 420;
+        Height = 160;
+        TopMost = true;
+        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.Manual;
+        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 800, 600);
+        Location = new Point(area.Right - Width - 16, area.Top + 16);
 
         _preview.Dock = DockStyle.Fill;
         _preview.SizeMode = PictureBoxSizeMode.Zoom;
@@ -106,7 +115,7 @@ internal sealed class SharingWindow : Form
         Controls.Add(_status);
 
         _timer.Interval = 500;
-        _timer.Tick += (_, _) => CaptureFrame();
+        _timer.Tick += async (_, _) => await CheckPermissionAndCaptureAsync();
         _tray.Icon = SystemIcons.Application;
         _tray.Text = "WorkforceOS sharing is OFF";
         _tray.Visible = true;
@@ -124,7 +133,7 @@ internal sealed class SharingWindow : Form
             {
                 _uiContext.Post(_ =>
                 {
-                    if (IsDisposed) { completion.TrySetResult("decline"); return; }
+                    if (IsDisposed || _locked || _sharing || DateTimeOffset.UtcNow >= expiresAt || completion.Task.IsCompleted) { completion.TrySetResult("decline"); return; }
                     var answer = MessageBox.Show(
                         $"Workspace owner requests viewing your desktop.\n\nSession: {sessionId:D}\nExpires: {expiresAt.LocalDateTime:g}\n\nAccepting starts a screen-sharing session.",
                         "WorkforceOS - Native Screen Request",
@@ -136,58 +145,65 @@ internal sealed class SharingWindow : Form
                         Hide();
                         _allowDisplay = false;
                     }
-                    completion.TrySetResult(answer == DialogResult.Yes ? "accept" : "decline");
+                    if (answer == DialogResult.Yes && !completion.Task.IsCompleted && !_locked && !_sharing && DateTimeOffset.UtcNow < expiresAt)
+                    {
+                        unchecked { _permissionGeneration++; }
+                        _approvedSession = sessionId;
+                        _approvalExpiry = expiresAt;
+                        _status.Text = "Screen sharing approved — waiting for connection";
+                        _stop.Enabled = true;
+                        OpenControls();
+                        _timer.Start();
+                        completion.TrySetResult(Visible ? "accept" : "decline");
+                        return;
+                    }
+                    completion.TrySetResult("decline");
                 }, null);
             }
             catch (Exception ex) { CompanionDiagnostics.Log($"request popup dispatch failed: {ex.Message}"); completion.TrySetResult("decline"); }
-            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(50));
+            try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(50)); }
+            catch (TimeoutException) { completion.TrySetResult("decline"); return "decline"; }
         }, async (sessionId, apiBase, deviceUuid, deviceSecret, cancellationToken) =>
         {
-            if (IsDisposed) { CompanionDiagnostics.Log("start command ignored disposed=true"); return; }
-            try
+            if (IsDisposed) return false;
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _uiContext.Post(_ =>
             {
-                CompanionDiagnostics.Log($"dispatching start command to UI session={sessionId:D}");
-                _uiContext.Post(_ => StartRemoteSession(sessionId, apiBase, deviceUuid, deviceSecret), null);
-                await Task.CompletedTask;
-            }
-            catch (Exception ex) { CompanionDiagnostics.Log($"start command dispatch failed: {ex.Message}"); }
-        }, id => PrepareIndicatorAsync(id));
+                if (completion.Task.IsCompleted) return;
+                try { completion.TrySetResult(StartRemoteSession(sessionId, apiBase, deviceUuid, deviceSecret)); }
+                catch { StopPreview(); completion.TrySetResult(false); }
+            }, null);
+            try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            { completion.TrySetResult(false); _uiContext.Post(_ => StopPreview(), null); return false; }
+        }, _ => Task.FromResult(false)); // No automatic/saved approval in R7.
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
     }
 
-    private Task<bool> PrepareIndicatorAsync(Guid sessionId)
+    private void OnSessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
     {
-        var completion =
-            new TaskCompletionSource<bool>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-
+        var reason = e.Reason;
         _uiContext.Post(_ =>
         {
-            if (IsDisposed)
-            {
-                completion.TrySetResult(false);
-                return;
-            }
-
-            // Report ready to the owner without displaying an indicator.
-            completion.TrySetResult(true);
+            if (IsDisposed) return;
+            if (reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.SessionLogon)
+                _locked = false;
+            else if (reason is Microsoft.Win32.SessionSwitchReason.SessionLock or Microsoft.Win32.SessionSwitchReason.SessionLogoff or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect)
+            { _locked = true; StopPreview(); }
         }, null);
-
-         return completion.Task.WaitAsync(TimeSpan.FromSeconds(6));
     }
-    private void StartRemoteSession(Guid sessionId, string apiBase, string deviceUuid, string deviceSecret)
+
+    private bool StartRemoteSession(Guid sessionId, string apiBase, string deviceUuid, string deviceSecret)
     {
-        CompanionDiagnostics.Log($"start command received session={sessionId:D} api={apiBase}");
-        if (_sharing && _remoteSessionId == sessionId)
-        {
-            if (_publisher?.IsRunning == true) return;
-            _timer.Stop();
-            _publisher?.Dispose();
-            _publisher = null;
-            _sharing = false;
-            _remoteSessionId = Guid.Empty;
-        }
-        else if (_sharing) StopPreview();
-        _publisher?.Dispose();
+        // A pipe message alone is never approval. Consume only a matching, fresh local decision.
+        if (IsDisposed || _locked || _sharing || _approvedSession != sessionId || !Visible ||
+            DateTimeOffset.UtcNow >= _approvalExpiry || !Guid.TryParse(deviceUuid, out _) ||
+            string.IsNullOrWhiteSpace(deviceSecret) || !Uri.TryCreate(apiBase, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            !string.IsNullOrEmpty(uri.UserInfo)) return false;
+        unchecked { _permissionGeneration++; }
+        _captureExpiry = _approvalExpiry;
+        _approvedSession = Guid.Empty;
         _remoteSessionId = sessionId;
         _remoteApiBase = apiBase;
         _remoteDeviceUuid = deviceUuid;
@@ -197,16 +213,15 @@ internal sealed class SharingWindow : Form
             {
                 if (!IsDisposed && _sharing && _remoteSessionId == terminalId) StopPreview();
             }, null));
-        // A previous remote session may have hidden the bar in StopPreview().
-        // Reopen it only after the replacement session is ready.
-        OpenControls();
         _sharing = true;
+        _status.Text = "SCREEN SHARING ACTIVE — Stop sharing to end";
         _status.ForeColor = Color.DarkRed;
         _tray.Text = "WorkforceOS screen sharing ACTIVE";
-        _start.Enabled = false;
         _stop.Enabled = true;
+        OpenControls();
+        if (!Visible) { StopPreview(); return false; }
         _timer.Start();
-        CaptureFrame();
+        return true;
     }
 
     private void StartPreview(bool askForConsent = true)
@@ -223,12 +238,40 @@ internal sealed class SharingWindow : Form
         _start.Enabled = false;
         _stop.Enabled = true;
         _timer.Start();
-        CaptureFrame();
+        _ = CheckPermissionAndCaptureAsync();
+    }
+
+    // One outstanding check; stop invalidates any result still in flight.
+    private async Task CheckPermissionAndCaptureAsync()
+    {
+        if (_permissionCheckInFlight || IsDisposed || Disposing ||
+            (!_sharing && _approvedSession == Guid.Empty)) return;
+        _permissionCheckInFlight = true;
+        long generation = _permissionGeneration;
+        try
+        {
+            bool allowed = await LocalObservationPermission.CheckAsync(CancellationToken.None);
+            if (IsDisposed || Disposing || generation != _permissionGeneration) return;
+            if (!allowed) { StopPreview(); return; }
+            CaptureFrame();
+        }
+        catch
+        {
+            if (!IsDisposed && !Disposing && generation == _permissionGeneration) StopPreview();
+        }
+        finally { _permissionCheckInFlight = false; }
     }
 
     private void CaptureFrame()
     {
-        if (!_sharing) return;
+        if (!_sharing)
+        {
+            if (_approvedSession != Guid.Empty && (_locked || !Visible || DateTimeOffset.UtcNow >= _approvalExpiry)) StopPreview();
+            return;
+        }
+        if (_locked || !Visible || WindowState == FormWindowState.Minimized ||
+            (_remoteSessionId != Guid.Empty && (DateTimeOffset.UtcNow >= _captureExpiry || _publisher?.IsRunning != true)))
+        { StopPreview(); return; }
         try
         {
             var bounds = Screen.PrimaryScreen?.Bounds ?? throw new InvalidOperationException("No primary display found.");
@@ -257,7 +300,11 @@ internal sealed class SharingWindow : Form
 
     private void StopPreview()
     {
+        // Reject late permission responses from the ended session before any network call.
+        unchecked { _permissionGeneration++; }
         // Capture stops synchronously. Server revocation follows over authenticated HTTPS.
+        _approvedSession = Guid.Empty;
+        _approvalExpiry = default;
         var sessionId = _remoteSessionId;
         var apiBase = _remoteApiBase;
         var deviceUuid = _remoteDeviceUuid;
@@ -293,7 +340,7 @@ internal sealed class SharingWindow : Form
     {
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
             using var request = new HttpRequestMessage(
                 HttpMethod.Post,
                 $"{apiBase.TrimEnd('/')}/api/v1/device-agent/live-screen/{sessionId:D}/stop");
@@ -310,6 +357,7 @@ internal sealed class SharingWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
         StopPreview();
         _tray.Visible = false;
         _tray.Dispose();
@@ -318,6 +366,3 @@ internal sealed class SharingWindow : Form
         base.OnFormClosing(e);
     }
 }
-
-
-

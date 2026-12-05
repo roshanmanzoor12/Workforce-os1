@@ -16,15 +16,15 @@ type PanelProps = {
 
 const EmojiPanel = dynamic<PanelProps>(
   async () => {
-    const module = await import("emoji-picker-react");
-    const Picker = module.default;
+    const emojiPickerModule = await import("emoji-picker-react");
+    const Picker = emojiPickerModule.default;
 
     return function Panel({ onSelect }: PanelProps) {
       return (
         <Picker
           onEmojiClick={(data) => onSelect(data.emoji)}
-          theme={module.Theme.LIGHT}
-          emojiStyle={module.EmojiStyle.NATIVE}
+          theme={emojiPickerModule.Theme.LIGHT}
+          emojiStyle={emojiPickerModule.EmojiStyle.NATIVE}
           width="100%"
           height={390}
           autoFocusSearch

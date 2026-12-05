@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -134,9 +134,11 @@ public static class Program
         }
 
         HostApplicationBuilder builder =
-            Host.CreateApplicationBuilder(
-                hostArguments
-            );
+            Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+            {
+                Args = hostArguments,
+                ContentRootPath = AppContext.BaseDirectory
+            });
 
         // =================================================
         // WINDOWS SERVICE
@@ -406,6 +408,9 @@ public static class Program
         // HEARTBEAT
         // =================================================
 
+        builder.Services.AddSingleton<
+            AgentRuntimeGate
+        >();
         builder.Services.AddSingleton<
             HeartbeatRuntimeState
         >();

@@ -1,5 +1,6 @@
 
 "use client";
+import { OccupationTitleField } from "./occupation-title-field";
 
 import {
   useEffect,
@@ -590,14 +591,11 @@ export function EmployeeCreateForm({
             placeholder="EMP-001"
           />
 
-          <Field
-            label="Job title"
+          <OccupationTitleField
+            key={mode}
             value={form.jobTitle}
-            onChange={(value) =>
-              update("jobTitle", value)
-            }
+            onChange={(value) => update("jobTitle", value)}
             disabled={Boolean(createdEmployee) || saving}
-            placeholder="Software Engineer"
           />
 
           <Field

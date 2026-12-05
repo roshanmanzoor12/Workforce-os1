@@ -11,8 +11,13 @@ from app.modules.live_monitoring.native_http_gateway import revoke as revoke_fra
 
 
 async def enforce_auto_lease(session, *, workspace_id, live_session_id) -> bool:
+    # New tenants need not provision the obsolete automatic-flow tables. Only a
+    # known manual request may use the manual path if that table does not exist.
+    if not await session.scalar(text("SELECT to_regclass('public.live_screen_login_lifecycle')")):
+        current = await session.get(LiveScreenSession, live_session_id)
+        return bool(current and (current.metadata_json or {}).get("manual_request_v1") is True)
     result = (await session.execute(text('''
-       SELECT state, last_ping_at FROM live_screen_login_lifecycle
+       SELECT state, last_ping_at FROM public.live_screen_login_lifecycle
        WHERE live_session_id=:sid LIMIT 1
     '''), {'sid': live_session_id})).mappings().first()
     if result is None:

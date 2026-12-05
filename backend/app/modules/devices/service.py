@@ -386,6 +386,15 @@ class DeviceService:
             employee_id=payload.employee_id,
         )
 
+        # Keep the desktop-agent mapping consistent with this assignment.
+        # This also clears the mapping when employee_id is null.
+        from app.modules.devices.assignment import synchronize_desktop_assignment
+        await synchronize_desktop_assignment(
+            self.session,
+            device_uuid=device.device_uuid,
+            employee_id=payload.employee_id,
+        )
+
         await self.session.commit()
 
         await self.session.refresh(

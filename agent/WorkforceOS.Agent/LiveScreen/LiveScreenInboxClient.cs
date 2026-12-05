@@ -73,7 +73,7 @@ public sealed class LiveScreenInboxClient
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/device-agent/live-screen/{sessionId:D}/decision");
         request.Headers.TryAddWithoutValidation("X-Device-UUID", credentials.DeviceUuid.ToString("D"));
         request.Headers.TryAddWithoutValidation("X-Device-Secret", credentials.DeviceSecret);
-        request.Content = JsonContent.Create(new { accepted, visible_indicator_shown = accepted });
+        request.Content = JsonContent.Create(new { accepted, visible_indicator_shown = accepted, explicit_employee_approval = accepted });
         using var response = await client.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<Dictionary<string,string>>(cancellationToken);
@@ -94,6 +94,16 @@ public sealed class LiveScreenInboxClient
         return body?.GetValueOrDefault("status") ?? "unknown";
     }
 
+    public async Task StopAsync(DeviceCredentials credentials, Guid sessionId, CancellationToken cancellationToken)
+    {
+        using var client = _httpClientFactory.CreateClient(WorkforceApiClient.HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/device-agent/live-screen/{sessionId:D}/stop");
+        request.Headers.TryAddWithoutValidation("X-Device-UUID", credentials.DeviceUuid.ToString("D"));
+        request.Headers.TryAddWithoutValidation("X-Device-Secret", credentials.DeviceSecret);
+        using var response = await client.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
     // Strict shape validation; inbox is informational, not a capture lease.
     public static bool IsValid(LiveScreenInboxResponse? inbox)
     {
@@ -109,5 +119,3 @@ public sealed class LiveScreenInboxClient
         return true;
     }
 }
-
-

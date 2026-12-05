@@ -1,4 +1,4 @@
-﻿
+
 from __future__ import annotations
 
 import uuid
@@ -11,6 +11,8 @@ from sqlalchemy import String, func, select
 
 from app.db.tenant_dependency import TenantScope
 from app.modules.activity.models import ActivityStateEvent
+from app.modules.agent_runtime.authorization import end_user_monitoring
+from app.modules.live_monitoring.native_http_gateway import revoke as revoke_native_frames
 from app.modules.desktop_agent.models import DesktopAgentDevice
 from app.modules.employees.models import Department, Employee
 from app.modules.workspace_permissions.service import (
@@ -489,6 +491,13 @@ async def monitoring_snapshot(
 # ============================================================
 
 
+from app.db.tenant_dependency import TenantScope as _WorkforceOSAssignedDeviceScope
+
+@router.get("/{workspace_id}/monitoring/assigned-devices")
+async def owner_assigned_devices(scope: _WorkforceOSAssignedDeviceScope):
+    from app.modules.monitoring.assigned_device_monitoring import assigned_device_summary
+    return await assigned_device_summary(scope)
+
 @router.get("/{workspace_id}/monitoring/consent")
 async def get_consent(scope: TenantScope):
     require_read(scope)
@@ -504,6 +513,7 @@ async def get_consent(scope: TenantScope):
         consent
         and consent.granted
         and consent.revoked_at is None
+        and consent.granted_at is not None
     )
 
     return {
@@ -541,36 +551,22 @@ async def save_consent(
         )
         scope.session.add(consent)
     else:
+        was_granted = consent.granted and consent.revoked_at is None and consent.granted_at is not None
         consent.granted = payload.granted
         if payload.granted:
-            consent.granted_at = now
+            if not was_granted:
+                consent.granted_at = now
             consent.revoked_at = None
         else:
             consent.revoked_at = now
 
+    revoked_sessions = []
     if not payload.granted:
-        devices_result = await scope.session.execute(
-            select(DesktopAgentDevice.id).where(
-                DesktopAgentDevice.user_id == scope.user_id
-            )
-        )
-        owned_ids = devices_result.scalars().all()
-
-        if owned_ids:
-            sessions = await scope.session.execute(
-                select(MonitoringLiveSession).where(
-                    MonitoringLiveSession.device_id.in_(owned_ids),
-                    MonitoringLiveSession.status.in_(
-                        ["requested", "accepted", "active"]
-                    ),
-                )
-            )
-            for session in sessions.scalars().all():
-                session.status = "ended"
-                session.ended_at = now
-                session.end_reason = "consent_revoked"
+        revoked_sessions = await end_user_monitoring(scope.session, user_id=scope.user_id, now=now)
 
     await scope.session.commit()
+    for session_id in revoked_sessions:
+        await revoke_native_frames(str(scope.workspace_id), str(session_id))
 
     return {
         "granted": consent.granted,

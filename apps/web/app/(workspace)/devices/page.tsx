@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
+import { DeviceHealthLink } from "@/components/devices/device-health-link";
 import {
   AlertTriangle,
   ArrowRight,
@@ -31,6 +32,8 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/workspace-context";
 import { WorkspaceRequired } from "@/components/workspace/workspace-required";
+import { DeviceCapacityPanel } from "@/components/devices/device-capacity-panel";
+import { DeviceLicenseSlots } from "@/components/devices/device-license-slots";
 import { hasAnyPermission } from "@/lib/workspace/access";
 import {
   devicesService,
@@ -107,13 +110,14 @@ function lastSeen(value: string | null): string {
 }
 
 function readableStatus(value: string): string {
+  if (value === "active") return "Registered · active";
   return value.replaceAll("_", " ").replace(/\b\w/g, (c) =>
     c.toUpperCase()
   );
 }
 
 function statusClass(status: string): string {
-  if (status === "active" || status === "online") {
+  if (status === "online") {
     return "ed-good";
   }
   if (status === "pending") return "ed-pending";
@@ -495,6 +499,10 @@ export default function DevicesPage() {
 
   return (
     <WorkspaceRequired>
+      <>
+        {workspaceId && canAssign ? (
+          <DeviceLicenseSlots workspaceId={workspaceId} />
+        ) : null}
       <main className="ed-page">
         <header className="ed-header">
           <div>
@@ -656,6 +664,7 @@ export default function DevicesPage() {
                           <th>Assigned employee</th>
                           <th>Status</th>
                           <th>Last seen</th>
+                          <th>Component health</th>
                           <th>Action</th>
                         </tr>
                       </thead>
@@ -731,6 +740,7 @@ export default function DevicesPage() {
                               <td className="ed-muted">
                                 {lastSeen(device.last_seen_at)}
                               </td>
+                              <td><DeviceHealthLink workspaceId={workspaceId} device={device} /></td>
                               <td>
                                 <button
                                   type="button"
@@ -1159,7 +1169,7 @@ export default function DevicesPage() {
                         </h3>
                         <p>
                           Showing only devices returned by
-                          the backend's authorized readiness API.
+                          the backend&apos;s authorized readiness API.
                         </p>
                       </div>
                       <span className="ed-readiness-count">
@@ -1873,6 +1883,7 @@ export default function DevicesPage() {
           }
         `}</style>
       </main>
+          </>
     </WorkspaceRequired>
   );
 }

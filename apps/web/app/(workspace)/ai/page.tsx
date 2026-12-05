@@ -550,7 +550,7 @@ export default function PersonalAIPage() {
     setOpenMenu(null);
   }
 
-  function useQuickAction(action: QuickAction) {
+  function handleQuickAction(action: QuickAction) {
     setTab("Chat");
     setDraft(action.prompt);
     setNotice("");
@@ -1250,7 +1250,7 @@ export default function PersonalAIPage() {
                         className="pai-quick-action"
                         key={action.title}
                         onClick={() =>
-                          useQuickAction(action)
+                          handleQuickAction(action)
                         }
                       >
                         <span className="pai-quick-icon">
@@ -1658,7 +1658,7 @@ export default function PersonalAIPage() {
                   className="pai-overview-action"
                   key={action.title}
                   onClick={() =>
-                    useQuickAction(action)
+                    handleQuickAction(action)
                   }
                 >
                   <span className="pai-quick-icon">

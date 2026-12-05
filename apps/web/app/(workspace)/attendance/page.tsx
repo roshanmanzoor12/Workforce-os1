@@ -21,6 +21,8 @@ import {
   useState,
 } from "react";
 
+import { SelfAttendance } from "@/components/attendance/self-attendance";
+
 import {
   WorkspaceRequired,
 } from "@/components/workspace/workspace-required";
@@ -195,11 +197,18 @@ function pretty(
 export default function AttendancePage() {
   return (
     <WorkspaceRequired>
-      <AttendanceContent />
+      <AttendanceWithSelf />
     </WorkspaceRequired>
   );
 }
 
+
+function AttendanceWithSelf() {
+  const { workspaceId, membership, user } = useWorkspace();
+  if (!workspaceId || !user) return null;
+  const admin = membership?.role_key === "owner" || membership?.role_key === "admin";
+  return <>{!admin && <header style={{marginBottom:16}}><h1 className="text-page-title">Attendance</h1><p style={{color:"var(--color-text-muted)",fontSize:13,marginTop:6}}>View and manage your own recorded attendance and breaks.</p></header>}<SelfAttendance key={`${user.id}:${workspaceId}`} workspaceId={workspaceId} userId={user.id} />{admin && <AttendanceContent key={workspaceId} />}</>;
+}
 
 function AttendanceContent() {
   const {
@@ -1665,107 +1674,8 @@ function AttendanceDetail({
                   "#faf8f3",
               }}
             >
-              <strong>
-                Record Attendance Event
-              </strong>
-
-
-              <div
-                style={{
-                  display:
-                    "grid",
-
-                  gridTemplateColumns:
-                    "1fr 1fr",
-
-                  gap:
-                    7,
-                }}
-              >
-                <ActionButton
-                  icon={
-                    <LogIn
-                      size={
-                        13
-                      }
-                    />
-                  }
-                  label="Check In"
-                  loading={
-                    action ===
-                    "check_in"
-                  }
-                  onClick={() => {
-                    void onEvent(
-                      "check_in",
-                    );
-                  }}
-                />
-
-
-                <ActionButton
-                  icon={
-                    <LogOut
-                      size={
-                        13
-                      }
-                    />
-                  }
-                  label="Check Out"
-                  loading={
-                    action ===
-                    "check_out"
-                  }
-                  onClick={() => {
-                    void onEvent(
-                      "check_out",
-                    );
-                  }}
-                />
-
-
-                <ActionButton
-                  icon={
-                    <Coffee
-                      size={
-                        13
-                      }
-                    />
-                  }
-                  label="Break Start"
-                  loading={
-                    action ===
-                    "break_start"
-                  }
-                  onClick={() => {
-                    void onEvent(
-                      "break_start",
-                    );
-                  }}
-                />
-
-
-                <ActionButton
-                  icon={
-                    <TimerReset
-                      size={
-                        13
-                      }
-                    />
-                  }
-                  label="Break End"
-                  loading={
-                    action ===
-                    "break_end"
-                  }
-                  onClick={() => {
-                    void onEvent(
-                      "break_end",
-                    );
-                  }}
-                />
-              </div>
-
+              <strong>Attendance review</strong>
+              <small>Employees record their own events using My attendance. Administrative status corrections are separate.</small>
 
               <label
                 style={{

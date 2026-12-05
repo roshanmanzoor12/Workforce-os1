@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging;
 using WorkforceOS.Agent.Api;
 using WorkforceOS.Agent.Security;
@@ -53,16 +54,23 @@ public sealed class EnrollmentService
 
         return
             credentials is not null
-            && credentials.IsValid();
+            && credentials.IsValid()
+            && !credentials.RecoveryPending;
     }
 
     public Task<DeviceCredentials?> GetCredentialsAsync(
         CancellationToken cancellationToken = default
     )
     {
-        return _credentialStore.LoadAsync(
-            cancellationToken
-        );
+        return GetConfirmedCredentialsAsync(cancellationToken);
+    }
+
+    private async Task<DeviceCredentials?> GetConfirmedCredentialsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        DeviceCredentials? found = await _credentialStore.LoadAsync(cancellationToken);
+        return found?.RecoveryPending == true ? null : found;
     }
 
     // =====================================================
@@ -84,14 +92,36 @@ public sealed class EnrollmentService
                 cancellationToken
             );
 
-        if (
-            existingCredentials is not null
-            && existingCredentials.IsValid()
-        )
+        if (existingCredentials is not null && existingCredentials.IsValid())
         {
-            throw new InvalidOperationException(
-                "This WorkforceOS Agent installation is already enrolled."
-            );
+            if (existingCredentials.RecoveryPending)
+            {
+                try
+                {
+                    // Explicit, employee-triggered resume. No new code required.
+                    await _apiClient.ConfirmRecoveryAsync(existingCredentials, cancellationToken);
+                    DeviceCredentials completed = existingCredentials with { RecoveryPending = false };
+                    await _credentialStore.SaveAsync(completed, cancellationToken);
+                    return completed;
+                }
+                catch (WorkforceApiException exc) when (
+                    !string.Equals(normalizedActivationCode, "resume", StringComparison.Ordinal) &&
+                    exc.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or
+                        HttpStatusCode.BadRequest or HttpStatusCode.Gone or HttpStatusCode.UnprocessableEntity)
+                {
+                    // Previous credential was revoked/expired by the backend.
+                    // A NEW owner-authorized invitation must still validate at
+                    // the server before anything overwrites the local record.
+                    // Network errors do NOT trigger this fallback.
+                    _logger.LogWarning("A prior recovery could not be resumed. Validating a new owner-approved enrollment.");
+                }
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    "This WorkforceOS Agent installation is already enrolled."
+                );
+            }
         }
 
         MachineIdentity identity =
@@ -148,7 +178,9 @@ public sealed class EnrollmentService
                     DateTimeOffset.UtcNow,
 
                 FormatVersion =
-                    1
+                    DeviceCredentials.CurrentFormatVersion,
+
+                RecoveryPending = response.RecoveryConfirmationRequired
             };
 
         if (
@@ -164,6 +196,16 @@ public sealed class EnrollmentService
             credentials,
             cancellationToken
         );
+
+        if (credentials.RecoveryPending)
+        {
+            // ACK only AFTER the encrypted credential is durably saved.
+            // If ACK fails, the old server credential stays valid; this
+            // local record remains pending for an explicit resume attempt.
+            await _apiClient.ConfirmRecoveryAsync(credentials, cancellationToken);
+            credentials = credentials with { RecoveryPending = false };
+            await _credentialStore.SaveAsync(credentials, cancellationToken);
+        }
 
         _logger.LogInformation(
             "WorkforceOS Agent enrollment completed for device {DeviceUuid}.",

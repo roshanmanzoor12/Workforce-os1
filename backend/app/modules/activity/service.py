@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
@@ -19,6 +19,9 @@ from app.modules.activity.schemas import (
     ActivityStateRequest,
     ActivityStateResponse,
     ActivityStatusResponse,
+)
+from app.modules.devices.assignment import (
+    resolve_and_sync_device_employee,
 )
 from app.modules.devices.models import Device
 
@@ -125,6 +128,12 @@ class ActivityService:
 
         received_at = self._now()
 
+        employee_id = await resolve_and_sync_device_employee(
+            self.session,
+            device=device,
+            device_uuid=device_uuid,
+        )
+
         observed_at = payload.observed_at
 
         if observed_at.tzinfo is None:
@@ -161,7 +170,7 @@ class ActivityService:
         try:
             event = await self.repository.create_event(
                 device_id=device.id,
-                employee_id=device.employee_id,
+                employee_id=employee_id,
                 state=state,
                 idle_seconds=payload.idle_seconds,
                 last_input_at=last_input_at,

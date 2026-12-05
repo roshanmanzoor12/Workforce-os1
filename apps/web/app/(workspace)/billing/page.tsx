@@ -1128,7 +1128,7 @@ function AccountBillingPage() {
             <strong>{currentName} trial active</strong>
             <p>
               {entitlements?.workspace_limit ?? currentPlan?.workspace_limit ?? "—"} workspace allowance
-              {currentPlan?.device_limit != null ? ` · ${currentPlan.device_limit} registered devices` : ""}.
+              {details.usage.devices.limit != null ? ` · ${details.usage.devices.limit} registered devices` : ""}.
               {" "}Your selected plan’s features are available until {formatDate(details.trial_end)}.
               {" "}Use the workspace selector to create or open your workspace.
             </p>
@@ -1741,9 +1741,8 @@ function AccountBillingPage() {
                     <Monitor size={24} />
                     <strong>Device allowance</strong>
                     <p>
-                      {details?.billing_exempt ? "Unlimited registered devices" : currentPlan?.device_limit !== null &&
-                      currentPlan?.device_limit !== undefined
-                        ? `${currentPlan.device_limit} registered devices`
+                      {details?.billing_exempt ? "Unlimited registered devices" : details?.usage.devices.limit != null
+                        ? `${details.usage.devices.limit} registered devices`
                         : "Not configured"}
                     </p>
                   </div>

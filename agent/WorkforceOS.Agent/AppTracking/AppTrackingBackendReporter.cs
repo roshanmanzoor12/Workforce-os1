@@ -26,6 +26,12 @@ public sealed class AppTrackingBackendReporter
         _logger = logger;
     }
 
+    public void DiscardPending()
+    {
+        _runtimeState.DiscardPending();
+        _lastReportedObservation = null;
+    }
+
     public async Task<bool> ReportLatestAsync(
         Guid deviceUuid,
         string deviceSecret,
@@ -39,6 +45,13 @@ public sealed class AppTrackingBackendReporter
 
         if (observation is null)
         {
+            return false;
+        }
+
+        if (observation.ObservedAt < DateTimeOffset.UtcNow.AddSeconds(-60) ||
+            observation.ObservedAt > DateTimeOffset.UtcNow.AddSeconds(5))
+        {
+            DiscardPending();
             return false;
         }
 

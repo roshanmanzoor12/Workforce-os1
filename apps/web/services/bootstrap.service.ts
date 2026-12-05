@@ -3,6 +3,8 @@ import {
   getLastWorkspaceId,
 } from "@/lib/app/bootstrap-storage";
 
+import { getAuthSession } from "@/lib/auth/session";
+
 import {
   authService,
 } from "@/services/auth.service";
@@ -27,6 +29,7 @@ function resolveWorkspace(
   workspaces:
     UserWorkspacePublic[],
 ): UserWorkspacePublic | null {
+  workspaces = workspaces.filter(item => item.membership.status === "active" && item.workspace.is_active && item.workspace.status !== "archived");
   if (
     workspaces.length ===
     0
@@ -71,6 +74,8 @@ function resolveWorkspace(
 
 export async function loadAppBootstrap():
   Promise<AppBootstrapData> {
+  const userId = getAuthSession()?.user?.id;
+  if (!userId) throw new Error("Sign in again to load your workspace.");
   const [
     currentUser,
     subscription,
@@ -95,6 +100,9 @@ export async function loadAppBootstrap():
         .list(),
     ]);
 
+  if (getAuthSession()?.user?.id !== userId || currentUser.user.id !== userId) {
+    throw new Error("Account changed while loading workspace.");
+  }
   const currentWorkspace =
     resolveWorkspace(
       workspaceList.workspaces,

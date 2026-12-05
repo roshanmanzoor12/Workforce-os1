@@ -25,7 +25,8 @@ from .payment_policy import verify_event
 from .exemptions import is_billing_exempt
 from .plans import PlanCode
 from .repository import BillingRepository
-from .workspace_billing import count_devices, device_limit, workspace_status, workspace_account
+from .workspace_billing import count_devices, device_limit, workspace_status, workspace_account, account_device_entitlement
+from .purchased_devices import price_bundles, verified_bundle
 
 
 router = APIRouter(tags=["Billing"])
@@ -150,11 +151,17 @@ async def reconcile(db, customer):
     items = current.get("items", {}).get("data", [])
     if len(items) != 1 or current["items"].get("has_more"):
         raise HTTPException(409, "Unsupported subscription items require review.")
-    remote_price = items[0]["price"]["id"]
-    code = next((code for code in ("starter", "professional", "business")
-                 if remote_price in {price_id(code, "month"), price_id(code, "year")}), None)
-    if code is None:
-        raise HTTPException(409, "Subscription price is not mapped to a plan.")
+    try:
+        bundles = price_bundles(
+            [(code, price_id(code, interval)) for code in ("starter", "professional", "business") for interval in ("month", "year")],
+            settings.billing_custom_device_prices_json,
+        )
+        if identifier(current.get("customer")) != customer.provider_customer_id:
+            raise ValueError("Subscription customer mismatch.")
+        bundle = verified_bundle(items[0], bundles)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(409, "Subscription price or quantity requires billing review.") from exc
+    code = bundle.plan
     status = {
         "incomplete": "none", "incomplete_expired": "canceled", "paused": "unpaid",
     }.get(current["status"], current["status"])
@@ -173,6 +180,7 @@ async def reconcile(db, customer):
         if effective_status(subscription.status, subscription.current_period_end) == 'trialing':
             return current, history
     subscription.plan_code = PlanCode(code)
+    subscription.purchased_device_limit = bundle.devices
     subscription.provider = BillingProvider.STRIPE
     subscription.provider_subscription_id = current["id"]
     subscription.status = SubscriptionStatus(status)
@@ -220,6 +228,7 @@ async def reconcile_trial(db, customer, history):
         local = await BillingRepository().ensure_subscription(db, user_id=customer.user_id)
         local.provider = BillingProvider.STRIPE
         local.provider_subscription_id = None
+        local.purchased_device_limit = None
         local.plan_code = PlanCode(code)
         local.status = SubscriptionStatus.TRIALING
         local.current_period_start = datetime.now(timezone.utc)
@@ -249,9 +258,9 @@ async def catalog():
         raise HTTPException(409, "Each plan and interval must use a unique Stripe price.")
     result = []
     for code, name, devices, workspaces, retention, ai, channels in [
-        ("starter", "Starter", 30, 1, 30, False, False),
-        ("professional", "Plus", 50, 1, 40, True, True),
-        ("business", "Advanced", settings.billing_advanced_device_limit,
+        ("starter", "Starter", device_limit(PlanCode.STARTER), 1, 30, False, False),
+        ("professional", "Plus", device_limit(PlanCode.PROFESSIONAL), 1, 40, True, True),
+        ("business", "Advanced", device_limit(PlanCode.BUSINESS),
          3, settings.billing_advanced_retention_days, True, True),
     ]:
         amounts = {}
@@ -341,6 +350,7 @@ async def details(db: DB, user: CurrentUser):
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
+    _, _, _, purchased_limit = await account_device_entitlement(db, user.id)
     result = {
         "can_manage_billing": not exempt,
         "billing_exempt": exempt,
@@ -367,7 +377,7 @@ async def details(db: DB, user: CurrentUser):
         "invoices": [await public_invoice(item) for item in invoices],
         "usage": {
             # Null means unavailable; it must not be displayed as zero usage.
-            "devices": {"used": registered, "limit": None if exempt else device_limit(entitlements.plan_code)},
+            "devices": {"used": registered, "limit": purchased_limit},
             "workspaces": {"used": entitlements.workspace_count,
                            "limit": entitlements.workspace_limit},
             "storage_bytes": {"used": None, "limit": None},

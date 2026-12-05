@@ -121,4 +121,7 @@ public sealed record DeviceRegistrationResponse
 
     [JsonPropertyName("credential")]
     public required DeviceRegistrationCredential Credential { get; init; }
+
+    [JsonPropertyName("recovery_confirmation_required")]
+    public bool RecoveryConfirmationRequired { get; init; } = false;
 }

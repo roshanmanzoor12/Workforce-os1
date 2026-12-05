@@ -106,7 +106,9 @@ from app.modules.employee_monitoring_detail.router import (
 )
 
 router = APIRouter()
-
+from app.modules.agent_runtime.router import (
+    router as agent_runtime_router,
+)
 # =========================================================
 # PHASE 13.2 — DEVICE READINESS SCOPE BINDER
 # =========================================================
@@ -374,6 +376,9 @@ router.include_router(
     employee_monitoring_detail_router
 )
 
+router.include_router(
+    agent_runtime_router,
+)
 __all__ = [
     "router",
 ]

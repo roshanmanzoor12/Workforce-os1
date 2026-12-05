@@ -14,6 +14,9 @@ from app.modules.workspaces.models import Workspace, WorkspaceMembership, Tenant
 from .account_service import AccountBillingService
 from .plans import get_plan_definition, PlanCode
 from .enums import SubscriptionStatus
+from .repository import BillingRepository
+from .payment_policy import effective_status
+from .purchased_devices import resolved_device_limit
 from .exemptions import is_billing_exempt
 
 
@@ -84,13 +87,13 @@ async def require_workspace_feature(db, workspace_id, user_id, feature):
         })
 
 
-async def count_devices(db, owner_id):
+async def count_devices_by_workspace(db, owner_id):
     rows = (await db.execute(select(Workspace, TenantDatabaseRegistry).join(
         TenantDatabaseRegistry, TenantDatabaseRegistry.workspace_id == Workspace.id,
         isouter=True,
     ).where(Workspace.created_by_user_id == owner_id,
             Workspace.is_active.is_(True), Workspace.status != "archived"))).all()
-    total = 0
+    counts = {}
     for workspace, registry in rows:
         if registry is None or registry.status != "ready":
             raise HTTPException(503, "Device allowance cannot be verified while a workspace is not ready.")
@@ -102,26 +105,52 @@ async def count_devices(db, owner_id):
             if len(identity) != 1 or identity[0].workspace_id != workspace.id or not identity[0].is_active:
                 raise HTTPException(503, "Tenant identity could not be verified.")
             # Offline/disabled devices still consume a registered device slot.
-            total += int(await tenant.scalar(select(func.count(Device.id)).where(
+            counts[str(workspace.id)] = {"name": workspace.name, "registered": int(await tenant.scalar(select(func.count(Device.id)).where(
                 Device.status != "revoked",
-            )) or 0)
-    return total
+            )) or 0)}
+    return counts
+
+
+async def count_devices(db, owner_id):
+    return sum(row["registered"] for row in (await count_devices_by_workspace(db, owner_id)).values())
 
 
 def device_limit(code):
-    return {"starter": 30, "professional": 50,
+    return {"starter": settings.billing_starter_device_limit,
+            "professional": settings.billing_professional_device_limit,
             "business": settings.billing_advanced_device_limit}.get(code.value)
+
+
+async def account_device_entitlement(db, owner_id):
+    """One authoritative source for capacity, enrollment, and workspace allocation."""
+    if await is_billing_exempt(db, owner_id):
+        return PlanCode.BUSINESS, SubscriptionStatus.ACTIVE, True, None
+    subscription = await BillingRepository().get_subscription_for_user(db, user_id=owner_id)
+    if subscription is None:
+        return PlanCode.FREE, SubscriptionStatus.NONE, False, None
+    code = subscription.plan_code
+    status = SubscriptionStatus(effective_status(subscription.status, subscription.current_period_end))
+    try:
+        limit = resolved_device_limit(subscription, device_limit(code))
+    except ValueError as exc:
+        raise HTTPException(503, "Device allowance requires billing review.") from exc
+    return code, status, False, limit
 
 
 async def require_device_capacity(db, workspace_id):
     owner_id = await workspace_account(db, workspace_id)
-    if await is_billing_exempt(db, owner_id):
+    code, status, exempt, limit = await account_device_entitlement(db, owner_id)
+    if exempt:
         return
-    code, status = await AccountBillingService().get_effective_subscription(db, user_id=owner_id)
     if status.value not in {"active", "trialing"}:
         raise HTTPException(402, "The workspace subscription must be renewed.")
-    limit = device_limit(code)
     if limit is None:
         raise HTTPException(409, "The device allowance is not configured.")
-    if await count_devices(db, owner_id) >= limit:
+    counts = await count_devices_by_workspace(db, owner_id)
+    if sum(row['registered'] for row in counts.values()) >= limit:
         raise HTTPException(409, "The billing account device limit has been reached.")
+    from .device_allocations import stored_allocation, enforce_allocation
+    if str(workspace_id) not in counts:
+        raise HTTPException(503, "Workspace capacity cannot be verified.")
+    _, limits = await stored_allocation(db, owner_id)
+    enforce_allocation(limits, workspace_id, counts[str(workspace_id)]['registered'], limit)

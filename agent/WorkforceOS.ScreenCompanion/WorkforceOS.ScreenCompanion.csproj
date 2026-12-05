@@ -7,4 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../WorkforceOS.Agent/Runtime/LocalObservationPermission.cs" Link="Runtime/LocalObservationPermission.cs" />
+    <Compile Include="../WorkforceOS.Agent/Runtime/LocalPermissionPolicy.cs" Link="Runtime/LocalPermissionPolicy.cs" />
+  </ItemGroup>
 </Project>

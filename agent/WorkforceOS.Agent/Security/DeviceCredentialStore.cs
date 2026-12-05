@@ -54,7 +54,7 @@ public sealed class DeviceCredentialStore
     }
 
     public async Task<DeviceCredentials?> LoadAsync(
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default, bool migrate = true
     )
     {
         string path =
@@ -135,6 +135,7 @@ public sealed class DeviceCredentialStore
                 || credentials.RequiresMigration()
             )
             {
+                if (!migrate) return null;
                 DeviceCredentials migratedCredentials =
                     credentials with
                     {

@@ -1,0 +1,35 @@
+/* Scoped attendance and work-control styling, using existing Workforce OS tokens. */
+.card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:12px; padding:20px; margin-bottom:16px; display:grid; gap:14px; color:var(--color-text); font-size:13px; line-height:1.5; min-width:0; }
+.compact { padding:14px; margin-bottom:0; gap:10px; }
+.title { font-size:18px; font-weight:700; color:var(--color-ink); margin:0; }
+.compact .title {font-size:15px;}
+.muted {color:var(--color-text-muted); font-size:12px; line-height:1.5;}
+.notice {background:var(--color-brand-softer); border:1px solid var(--color-brand-border); border-radius:9px; padding:10px 12px;}
+.error {background:var(--color-danger-soft); border:1px solid var(--color-border); color:var(--color-danger-dark); border-radius:9px; padding:12px; overflow-wrap:anywhere;}
+.success {background:var(--color-success-soft); border-radius:9px; color:var(--color-success-dark); padding:10px;}
+.metrics {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
+.metric {background:var(--color-surface-subtle); border:1px solid var(--color-border); padding:12px; border-radius:9px; display:grid; gap:4px;}
+.metric strong {font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums;}
+.status {font-weight:650; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+.dot {display:inline-block; width:9px;height:9px;border-radius:50%;background:var(--color-neutral-status);flex:none;}
+.working {background:var(--color-success-dark);}.break {background:var(--color-warning-dark);}.not_working {background:var(--color-danger-dark);}
+.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px;}
+.card button,.dock button {font:inherit; font-weight:600; border:1px solid var(--color-border-strong); border-radius:8px; min-height:34px; padding:7px 12px; background:var(--color-surface-raised); color:var(--color-ink); cursor:pointer; }
+.card button:hover:not(:disabled),.dock button:hover:not(:disabled) {background:var(--color-surface-hover);}
+.card button:disabled,.dock button:disabled {opacity:.55; cursor:not-allowed;}
+.card button:focus-visible,.dock button:focus-visible,.card a:focus-visible {outline:2px solid var(--color-brand-active); outline-offset:2px;}
+.card button.primary,.dock button.primary {background:var(--color-ink); color:white; border-color:var(--color-ink);}
+.card button.primary:hover:not(:disabled),.dock button.primary:hover:not(:disabled) {background:var(--color-nav-active-hover); color:white;}
+.card button.danger,.dock button.danger {color:var(--color-danger-dark);}
+.card a,.dock a {color:var(--color-ink-secondary); text-decoration:underline; text-underline-offset:2px;}
+.tableWrap {overflow-x:auto;max-width:100%;border:1px solid var(--color-border);border-radius:8px;}
+.card table {width:100%; border-collapse:collapse; text-align:left; font-size:12px;}
+.card th {background:var(--color-surface-subtle); color:var(--color-text-muted); font-weight:600;}
+.card th,.card td {padding:10px 12px; border-bottom:1px solid var(--color-border-subtle);}
+.card textarea {width:100%; box-sizing:border-box; border:1px solid var(--color-border-strong);border-radius:8px;padding:10px;background:var(--color-surface-raised);color:var(--color-text);font:inherit;}
+.dock {position:relative; width:min(350px,calc(100vw - 32px));max-width:100%;color:var(--color-text);font-size:12px;display:grid;gap:7px;}
+.pill {background:var(--color-surface-raised); border:1px solid var(--color-border-strong);border-radius:12px;box-shadow:0 4px 18px #17181912;padding:9px 10px;display:flex;align-items:center;flex-wrap:wrap;gap:7px;}
+.pill > button:first-child {border:0; padding:5px; min-height:30px;display:inline-flex;align-items:center;gap:7px;margin-right:auto;background:transparent;}
+.dockMeta {background:var(--color-surface);border:1px solid var(--color-border);padding:9px 12px;border-radius:9px;display:grid;gap:5px;font-size:11px;color:var(--color-text-muted);}
+.quick {max-height: min(44vh, 420px);overflow-y:auto;overscroll-behavior:contain;}
+@media(max-width:600px){.card{padding:14px}.metrics{gap:6px}.metric{padding:9px}.dock{width:min(330px,calc(100vw - 32px))}.quick{max-height:32vh}}

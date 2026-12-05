@@ -417,7 +417,7 @@ export default function InvitationTokenPage() {
                       4,
                   }}
                 >
-                  You're invited
+                  You&apos;re invited
                 </h1>
 
                 <p

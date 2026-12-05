@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from app.modules.live_monitoring.browser_share_router import router as browser_screen_share_router
-
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -118,6 +116,8 @@ from app.modules.notifications.schemas import (
 # =========================================================
 
 from app.modules.devices.router import router as devices_router
+from app.modules.devices.capacity_router import router as device_capacity_router
+from app.modules.device_onboarding.router import router as device_setup_router
 from app.modules.devices.activation_router import (
     router as device_activation_router,
 )
@@ -128,7 +128,6 @@ from app.modules.devices.credential_router import (
     router as device_credential_router,
 )
 from app.modules.devices.agent_router import router as device_agent_router
-from app.modules.live_monitoring.auto_flow_router import router as live_auto_flow_router
 from app.modules.devices.heartbeat_api_router import (
     router as device_heartbeat_api_router,
 )
@@ -462,9 +461,18 @@ app.include_router(
 # =========================================================
 
 app.include_router(
+    device_capacity_router,
+    prefix=settings.api_v1_prefix,
+)
+
+app.include_router(device_setup_router, prefix=settings.api_v1_prefix)
+
+app.include_router(
     devices_router,
     prefix=settings.api_v1_prefix,
 )
+
+
 
 app.include_router(
     device_activation_router,
@@ -483,11 +491,6 @@ app.include_router(
 
 app.include_router(
     device_agent_router,
-    prefix=settings.api_v1_prefix,
-)
-
-app.include_router(
-    live_auto_flow_router,
     prefix=settings.api_v1_prefix,
 )
 
@@ -606,5 +609,4 @@ app.include_router(
     prefix=settings.api_v1_prefix,
 )
 
-app.include_router(browser_screen_share_router, prefix=settings.api_v1_prefix)
 

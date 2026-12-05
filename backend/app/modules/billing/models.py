@@ -5,6 +5,8 @@ from datetime import datetime
 
 from sqlalchemy import (
     DateTime,
+    CheckConstraint,
+    Integer,
     Enum,
     String,
     UniqueConstraint,
@@ -92,6 +94,7 @@ class BillingSubscription(Base):
             "user_id",
             name="uq_billing_subscription_user",
         ),
+        CheckConstraint("purchased_device_limit IS NULL OR purchased_device_limit BETWEEN 1 AND 1000000", name="purchased_device_limit_range"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -144,6 +147,8 @@ class BillingSubscription(Base):
         nullable=False,
         default=SubscriptionStatus.NONE,
     )
+
+    purchased_device_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     current_period_start: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

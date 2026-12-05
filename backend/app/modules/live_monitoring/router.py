@@ -12,6 +12,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    Response,
     status,
 )
 
@@ -493,16 +494,11 @@ async def request_live_screen(
         context=context,
     )
 
+    from app.modules.live_monitoring.owner_dashboard import guard_manual_request
+    await guard_manual_request(context, access, payload.device_id)
     try:
-        return await (
-            _service(
-                context
-            )
-            .request_live_screen(
-                access=access,
-                payload=payload,
-            )
-        )
+        # Current service commits manual requests itself; preserve its transaction contract.
+        return await _service(context).request_live_screen(access=access, payload=payload)
 
     except (
         ValidationError,
@@ -740,15 +736,27 @@ from app.modules.live_monitoring.native_frame_relay import RelayError as _Native
 
 @router.get("/live-sessions/{session_id}/native-frame")
 async def native_frame_for_owner(
-    workspace_id: uuid.UUID, session_id: uuid.UUID, context: TenantContext,
+    workspace_id: uuid.UUID, session_id: uuid.UUID, context: TenantContext, response: Response,
     after: int = Query(default=0, ge=0),
 ):
+    response.headers["Cache-Control"] = "no-store"
     access = await _access(workspace_id=workspace_id, context=context)
     item = await context.tenant_session.get(_NativeSession, session_id)
-    if item is None or item.requested_by_user_id != access.actor_user_id or not access.can_request_live_screen:
+    from app.modules.live_monitoring.access import can_access_employee
+    from app.modules.live_monitoring.native_authorization import native_eligible, explicit_native_approval
+    from app.modules.desktop_agent.models import DesktopAgentDevice
+    from app.modules.live_monitoring.auto_lease import enforce_auto_lease
+    if item is None or item.requested_by_user_id != access.actor_user_id or not access.can_request_live_screen or not can_access_employee(access=access, employee_id=item.employee_id):
         raise HTTPException(status_code=403, detail="Not authorized for this session")
+    # Recheck the plan entitlement on every frame read, not just dashboard discovery.
+    from app.modules.live_monitoring.owner_dashboard import require_dashboard_access
+    await require_dashboard_access(context, access)
     now = _native_datetime.now(_native_timezone.utc)
-    if item.status != "active" or item.expires_at <= now:
+    desktop = await context.tenant_session.get(DesktopAgentDevice, item.device_id)
+    valid = (item.status == "active" and item.expires_at > now and explicit_native_approval(item)
+             and await native_eligible(context.tenant_session, desktop, employee_id=item.employee_id)
+             and await enforce_auto_lease(context.tenant_session, workspace_id=workspace_id, live_session_id=item.id))
+    if not valid:
         await _native_revoke(str(workspace_id), str(session_id))
         return {"status": "inactive", "sequence": after, "jpeg_base64": None}
     ttl = max(1, int((item.expires_at - now).total_seconds()))
@@ -759,3 +767,39 @@ async def native_frame_for_owner(
         raise HTTPException(status_code=409, detail="Native media unavailable")
     return {"status": "active", "sequence": seq,
             "jpeg_base64": _native_base64.b64encode(frame).decode("ascii") if frame else None}
+
+
+# Explicit request dashboard; the existing native-frame route remains the only media path.
+from app.modules.live_monitoring.owner_dashboard import read_dashboard, stop_own_request
+
+@router.get("/native-dashboard")
+async def native_dashboard(workspace_id: uuid.UUID, context: TenantContext, response: Response,
+                           search: str = Query(default="", max_length=80),
+                           limit: int = Query(default=8, ge=1, le=8),
+                           offset: int = Query(default=0, ge=0, le=100000),
+                           device_id: uuid.UUID | None = Query(default=None)):
+    access = await _access(workspace_id=workspace_id, context=context)
+    response.headers["Cache-Control"] = "no-store"
+    return await read_dashboard(context, access, search, limit, offset, device_id)
+
+@router.post("/native-dashboard/{session_id}/stop")
+async def native_dashboard_stop(workspace_id: uuid.UUID, session_id: uuid.UUID, context: TenantContext):
+    access = await _access(workspace_id=workspace_id, context=context)
+    return await stop_own_request(context, access, session_id)
+
+# Revocation-only compatibility: do not register the old auto-flow router.
+from app.modules.auth.permissions import get_current_session_id as _approval_session_id
+from app.modules.live_monitoring.legacy_approval import (
+    RevokeApprovalPayload, read_legacy_approval, revoke_legacy_approval,
+)
+
+@router.get("/auto-flow/saved-approval")
+async def read_saved_approval_compat(workspace_id: uuid.UUID, context: TenantContext,
+                                    login_id: uuid.UUID = Depends(_approval_session_id)):
+    return await read_legacy_approval(context, login_id)
+
+@router.put("/auto-flow/saved-approval")
+async def revoke_saved_approval_compat(workspace_id: uuid.UUID, context: TenantContext,
+                                      payload: RevokeApprovalPayload,
+                                      login_id: uuid.UUID = Depends(_approval_session_id)):
+    return await revoke_legacy_approval(context, login_id, payload)

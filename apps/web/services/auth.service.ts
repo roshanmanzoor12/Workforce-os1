@@ -2,7 +2,7 @@ import {
   api,
 } from "@/lib/api/client";
 
-import { endLiveScreenLoginOnLogout } from "@/services/live-screen-auto-flow.service";
+import { beginRuntimeLogout, finishRuntimeLogout, currentRuntimeWorkspace } from "@/lib/workspace/runtime-logout";
 
 import {
   clearAuthSession,
@@ -184,14 +184,15 @@ async function resetPassword(
 
 async function getCurrentUser():
   Promise<CurrentUserResponse> {
+  const requestUserId = getAuthSession()?.user?.id;
   const response =
     await api.get<CurrentUserResponse>(
       "/auth/me",
     );
 
-  updateStoredUser(
-    response.user,
-  );
+  if (requestUserId && getAuthSession()?.user?.id === requestUserId && response.user.id === requestUserId) {
+    updateStoredUser(response.user);
+  }
 
   return response;
 }
@@ -199,14 +200,15 @@ async function getCurrentUser():
 
 async function getVerifiedCurrentUser():
   Promise<CurrentUserResponse> {
+  const requestUserId = getAuthSession()?.user?.id;
   const response =
     await api.get<CurrentUserResponse>(
       "/auth/me/verified",
     );
 
-  updateStoredUser(
-    response.user,
-  );
+  if (requestUserId && getAuthSession()?.user?.id === requestUserId && response.user.id === requestUserId) {
+    updateStoredUser(response.user);
+  }
 
   return response;
 }
@@ -229,60 +231,49 @@ async function revokeSession(
 }
 
 
-async function logout():
-  Promise<LogoutResponse | null> {
-  const session =
-    getAuthSession();
-
-  if (!session) {
-    clearAuthSession();
-
-    return null;
-  }
-
+// Use this tab's actual runtime workspace and captured bearer token.
+// A failed stop does not prevent logout. Server lease expiry remains the fallback.
+async function stopWorkspaceBeforeLogout(session: NonNullable<ReturnType<typeof getAuthSession>>): Promise<void> {
+  const workspaceId = currentRuntimeWorkspace(session.user?.id);
+  if (!workspaceId || !session.accessToken) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    // Revoke backend auto-requested sharing BEFORE revoking the browser token.
-    // If offline, the server's short lease rejects capture after its TTL.
-    const workspaceId = typeof window !== "undefined"
-      ? window.localStorage.getItem("workforce_current_workspace_id") : null;
-    if (workspaceId) {
-      try { await endLiveScreenLoginOnLogout(workspaceId); }
-      catch (error) { console.warn("Live-screen logout revocation deferred to lease expiry", error); }
-    }
-    return await api.post<LogoutResponse>(
-      "/auth/logout",
-      {
-        refresh_token:
-          session.refreshToken,
-      },
-      {
-        auth:
-          false,
+    await api.request(`/workspaces/${workspaceId}/agent-runtime/stop-workspace`,
+      { method: "POST", signal: controller.signal },
+      { token: session.accessToken, retryOnUnauthorized: false });
+  } catch {
+    console.warn("Workspace runtime stop not confirmed; server lease expiry remains the fallback.");
+  } finally { clearTimeout(timer); }
+}
 
-        retryOnUnauthorized:
-          false,
-      },
-    );
+async function logout(): Promise<LogoutResponse | null> {
+  const session = getAuthSession();
+  if (!session) { clearAuthSession(); return null; }
+  beginRuntimeLogout();
+  try {
+    await stopWorkspaceBeforeLogout(session);
+    return await api.post<LogoutResponse>("/auth/logout", { refresh_token: session.refreshToken },
+      { auth: false, retryOnUnauthorized: false });
   } finally {
-    clearAuthSession();
+    try {
+      if (getAuthSession()?.user?.id === session?.user?.id) clearAuthSession();
+    } finally { finishRuntimeLogout(); }
   }
 }
 
-
-async function logoutAll():
-  Promise<LogoutAllResponse> {
+async function logoutAll(): Promise<LogoutAllResponse> {
+  const session = getAuthSession();
+  beginRuntimeLogout();
   try {
-    const workspaceId = typeof window !== "undefined"
-      ? window.localStorage.getItem("workforce_current_workspace_id") : null;
-    if (workspaceId) {
-      try { await endLiveScreenLoginOnLogout(workspaceId); }
-      catch (error) { console.warn("Live-screen logout-all revocation deferred to lease expiry", error); }
-    }
-    return await api.post<LogoutAllResponse>(
-      "/auth/logout-all",
-    );
+    if (session) await stopWorkspaceBeforeLogout(session);
+    // Preserve the existing authentication refresh behavior for logout-all.
+    if (getAuthSession()?.user?.id !== session?.user?.id) throw new Error("Account changed during logout.");
+    return await api.post<LogoutAllResponse>("/auth/logout-all");
   } finally {
-    clearAuthSession();
+    try {
+      if (getAuthSession()?.user?.id === session?.user?.id) clearAuthSession();
+    } finally { finishRuntimeLogout(); }
   }
 }
 

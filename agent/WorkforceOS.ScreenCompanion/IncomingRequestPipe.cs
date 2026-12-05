@@ -8,11 +8,11 @@ internal sealed class IncomingRequestPipe : IDisposable
     private const string PipeName = "WorkforceOS.ScreenCompanion.Requests.v1";
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Func<Guid, DateTimeOffset, Task<string>> _received;
-    private readonly Func<Guid, string, string, string, CancellationToken, Task>? _start;
+    private readonly Func<Guid, string, string, string, CancellationToken, Task<bool>>? _start;
     private readonly Func<Guid, Task<bool>>? _prepare;
 
     public IncomingRequestPipe(Func<Guid, DateTimeOffset, Task<string>> received,
-        Func<Guid, string, string, string, CancellationToken, Task>? start = null,
+        Func<Guid, string, string, string, CancellationToken, Task<bool>>? start = null,
         Func<Guid, Task<bool>>? prepare = null)
     {
         _received = received;
@@ -27,7 +27,7 @@ internal sealed class IncomingRequestPipe : IDisposable
         {
             try
             {
-                using var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                using var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(stop);
                 CompanionDiagnostics.Log("named pipe client connected");
                 using var reader = new StreamReader(server, Encoding.UTF8, false, 2048, leaveOpen: true);
@@ -45,8 +45,8 @@ internal sealed class IncomingRequestPipe : IDisposable
                 if (parts.Length == 5 && parts[0] == "start" && Guid.TryParse(parts[1], out var sid) && sid != Guid.Empty && _start is not null)
                 {
                     CompanionDiagnostics.Log($"named pipe start received session={sid:D}");
-                    await _start(sid, parts[2], parts[3], parts[4], stop);
-                    await server.WriteAsync(Encoding.UTF8.GetBytes("ok\n"), stop);
+                    var started = await _start(sid, parts[2], parts[3], parts[4], stop);
+                    await server.WriteAsync(Encoding.UTF8.GetBytes(started ? "ok\n" : "unavailable\n"), stop);
                     await server.FlushAsync(stop);
                     continue;
                 }

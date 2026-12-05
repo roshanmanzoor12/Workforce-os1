@@ -314,6 +314,15 @@ async def initialize_registered_tenant(
         )
     )
 
+    # Complete the installed R8 feature schema before advertising READY.
+    from app.db.occupation_feature_provisioning import ensure_occupation_feature_schema
+    await ensure_occupation_feature_schema(
+        workspace_id=workspace_id,
+        database_name=trusted_database_name,
+        cluster_key=trusted_cluster_key,
+        schema_version=schema_version,
+    )
+
     await mark_tenant_registry_ready(
         control_session,
         registry=registry,

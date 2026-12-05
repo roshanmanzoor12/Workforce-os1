@@ -118,6 +118,7 @@ class BillingRepository:
         provider_subscription_id: str | None,
         status: SubscriptionStatus,
     ) -> BillingSubscription:
+        subscription.purchased_device_limit = None
         subscription.plan_code = (
             plan_code
         )

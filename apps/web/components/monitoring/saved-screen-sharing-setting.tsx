@@ -6,18 +6,19 @@ import { api } from "@/lib/api/client";
 
 type SavedApproval = { granted: boolean };
 
-/** Employee's separate, revocable consent for *future automatic approval*.
- * Generic monitoring disclosure or "Allow live-screen requests" does NOT
- * grant this permission. This control is shown within Monitoring Settings.
- */
+/** Read and revoke an old preference. This cannot grant screen capture. */
 export function SavedScreenSharingSetting() {
   const { workspaceId, user, mode } = useWorkspace();
+  if (!workspaceId || !user || mode !== "workspace") return null;
+  return <LegacyApproval key={`${workspaceId}:${user.id}`} workspaceId={workspaceId} />;
+}
+function LegacyApproval({workspaceId}: {workspaceId: string}) {
   const [granted, setGranted] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!workspaceId || !user || mode !== "workspace") { setGranted(null); return; }
+    if (!workspaceId) { setGranted(null); return; }
     let cancelled = false;
     setGranted(null);
     setError("");
@@ -25,10 +26,10 @@ export function SavedScreenSharingSetting() {
       .then(v => { if (!cancelled) setGranted(Boolean(v.granted)); })
       .catch(() => { if (!cancelled) setError("Screen-sharing approval could not be loaded."); });
     return () => { cancelled = true; };
-  }, [workspaceId, user?.id, mode]);
+  }, [workspaceId]);
 
   const changeApproval = async (checked: boolean) => {
-    if (!workspaceId || busy || granted === null) return;
+    if (!workspaceId || busy || granted === null || checked) return;
     setBusy(true);
     setError("");
     try {
@@ -44,23 +45,20 @@ export function SavedScreenSharingSetting() {
     }
   };
 
-  if (!workspaceId || mode !== "workspace" || !user) return null;
   return (
     <div data-wfos-screen-approval="v17" style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #e7e9ed" }}>
       <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: busy ? "wait" : "pointer", fontWeight: 600, fontSize: 13 }}>
         <input
           type="checkbox"
           checked={granted === true}
-          disabled={busy || granted === null}
+          disabled={busy || granted !== true}
           onChange={e => void changeApproval(e.target.checked)}
-          aria-label="Automatically approve future live screen-sharing requests"
+          aria-label="Revoke previously saved screen-sharing approval"
         />
-        Automatically approve future screen-sharing requests
+        Previously saved screen-sharing approval (revocation only)
       </label>
       <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.45, color: "#62718a" }}>
-        Separate, optional screen-sharing consent. This approval is used only with a
-        visible WorkforceOS Companion sharing indicator and Stop Sharing control.
-        Turn this off any time to revoke saved approval and end associated sharing.
+        Every native sharing session requires fresh approval. Automatic approval is disabled. Turn off any existing legacy preference to revoke it and end your current sharing sessions.
       </p>
       {error && <p role="alert" style={{ color: "#b42318", fontSize: 12 }}>{error}</p>}
     </div>

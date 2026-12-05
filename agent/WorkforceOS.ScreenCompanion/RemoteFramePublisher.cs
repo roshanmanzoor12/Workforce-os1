@@ -1,13 +1,14 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net.Http.Headers;
+using WorkforceOS.Agent.Runtime;
 
 namespace WorkforceOS.ScreenCompanion;
 
 // Publishes only an employee-approved, backend-activated session.
 internal sealed class RemoteFramePublisher : IDisposable
 {
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
     private readonly string _apiBase;
     private readonly string _deviceUuid;
     private readonly string _deviceSecret;
@@ -40,6 +41,13 @@ internal sealed class RemoteFramePublisher : IDisposable
         if (Volatile.Read(ref _stopped) != 0 || DateTime.UtcNow.Ticks < Interlocked.Read(ref _retryAfterUtcTicks) || !_gate.Wait(0)) return;
         try
         {
+            if (!await LocalObservationPermission.CheckAsync(_stop.Token))
+            {
+                Stop();
+                _onTerminal?.Invoke(_sessionId);
+                return;
+            }
+            if (_stop.IsCancellationRequested) return;
             var jpeg = Encode(source);
             if (jpeg is null || _stop.IsCancellationRequested) return;
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{_apiBase}/api/v1/device-agent/live-screen/{_sessionId:D}/native-frame");
@@ -54,36 +62,16 @@ internal sealed class RemoteFramePublisher : IDisposable
                 Interlocked.Exchange(ref _retryAfterUtcTicks, 0);
                 return;
             }
-            var body = await response.Content.ReadAsStringAsync(_stop.Token);
-            var failures = Interlocked.Increment(ref _consecutiveFailures);
-            Log($"frame upload failed status={(int)response.StatusCode} {response.ReasonPhrase} bytes={jpeg.Length} consecutive={failures} body={Trim(body)}");
-            // Pending employee approval is recoverable. The server remains the sole
-            // authority for frame authorization; no frame is accepted until active.
-            // Back off rather than flooding the API while approval is pending.
-            if ((int)response.StatusCode == 403 &&
-                body.Contains("Active employee-approved session required", StringComparison.OrdinalIgnoreCase))
-            {
-                Interlocked.Exchange(ref _retryAfterUtcTicks, DateTime.UtcNow.AddSeconds(5).Ticks);
-                return;
-            }
-            // Credential failures, non-pending 403 and missing sessions remain terminal.
-            if ((int)response.StatusCode is 401 or 403 or 404 or 410)
-            {
-                Stop();
-                _onTerminal?.Invoke(_sessionId); // notify UI to stop local capture too
-            }
-            // 409 can be a transient relay contention; retry with a bounded delay.
-            if ((int)response.StatusCode == 409)
-                Interlocked.Exchange(ref _retryAfterUtcTicks, DateTime.UtcNow.AddSeconds(5).Ticks);
+            Log($"Frame upload rejected status={(int)response.StatusCode}; stopping sharing.");
+            Stop();
+            _onTerminal?.Invoke(_sessionId);
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            var failures = Interlocked.Increment(ref _consecutiveFailures);
-            Log($"frame upload exception consecutive={failures} {ex.GetType().Name}: {ex.Message}");
-            // Temporary backend disconnects/timeouts must not permanently stop the publisher.
-            // The backend still authorizes every upload; explicit Stop() remains terminal.
-            // The next frame callback retries after the backend recovers.
+            Log($"Frame upload unavailable ({ex.GetType().Name}); stopping sharing.");
+            Stop();
+            _onTerminal?.Invoke(_sessionId);
         }
         finally { _gate.Release(); }
     }
@@ -119,5 +107,5 @@ internal sealed class RemoteFramePublisher : IDisposable
         _http.Dispose();
     }
 
-    public void Dispose() { Stop(); _gate.Dispose(); _stop.Dispose(); }
+    public void Dispose() { Stop(); /* In-flight SendAsync may still release the gate. */ }
 }

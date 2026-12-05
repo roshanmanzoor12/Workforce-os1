@@ -26,8 +26,7 @@ import type {
   WorkspacePublic,
 } from "@/types/workspace";
 
-const WORKSPACE_STORAGE_KEY =
-  "workforce_current_workspace_id";
+import { readUserWorkspacePreference, writeUserWorkspacePreference } from "@/lib/workspace/user-preference";
 
 interface WorkspaceContextValue {
   workspaces: UserWorkspacePublic[];
@@ -127,6 +126,7 @@ export function WorkspaceProvider({
 
           const response =
             await workspacesService.list();
+          if (!session.user?.id || getAuthSession()?.user?.id !== session.user.id) return;
 
           setWorkspaces(
             response.workspaces,
@@ -143,13 +143,7 @@ export function WorkspaceProvider({
             return;
           }
 
-          const storedId =
-            typeof window !==
-            "undefined"
-              ? window.localStorage.getItem(
-                  WORKSPACE_STORAGE_KEY,
-                )
-              : null;
+          const storedId = readUserWorkspacePreference(session.user?.id, "id");
 
           const storedWorkspace =
             storedId
@@ -186,8 +180,7 @@ export function WorkspaceProvider({
           const preferredWorkspace =
             storedWorkspace ??
             readyWorkspace ??
-            activeWorkspace ??
-            response.workspaces[0];
+            activeWorkspace;
 
           if (
             !preferredWorkspace
@@ -211,10 +204,7 @@ export function WorkspaceProvider({
             typeof window !==
             "undefined"
           ) {
-            window.localStorage.setItem(
-              WORKSPACE_STORAGE_KEY,
-              selectedId,
-            );
+            writeUserWorkspacePreference(session.user?.id, "id", selectedId);
           }
         } catch (cause) {
           if (
@@ -300,10 +290,7 @@ export function WorkspaceProvider({
           typeof window !==
           "undefined"
         ) {
-          window.localStorage.setItem(
-            WORKSPACE_STORAGE_KEY,
-            workspaceId,
-          );
+          writeUserWorkspacePreference(getAuthSession()?.user?.id, "id", workspaceId);
         }
       },
       [workspaces],

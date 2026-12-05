@@ -1,7 +1,19 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+import logging
+import re
+from sqlalchemy.exc import SQLAlchemyError
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from sqlalchemy import select
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from app.modules.attendance.enums import AttendanceEventType, AttendanceSource
+from app.modules.employees.models import Employee
+from app.modules.attendance.models import AttendanceRecord
+from app.modules.workspace_permissions.service import WorkspacePermissionService
+from app.modules.workspaces.models import Workspace
 
 from fastapi import (
     APIRouter,
@@ -103,69 +115,49 @@ def get_scope_role(
     return None
 
 
-def get_scope_actor_user_id(
-    scope: TenantScope,
-) -> uuid.UUID | None:
-    """
-    Resolve authenticated global user id from trusted TenantScope.
+def get_scope_actor_user_id(scope: TenantScope) -> uuid.UUID:
+    actor = getattr(scope, "user_id", None)
+    if not isinstance(actor, uuid.UUID):
+        raise HTTPException(403, "Authenticated workspace actor required.")
+    return actor
 
-    Attendance events keep actor attribution, but the actor id
-    must never be accepted from request payload.
-    """
 
-    actor_user_id = getattr(
-        scope,
-        "actor_user_id",
-        None,
-    )
+def can_read_all(scope):
+    return get_scope_role(scope) in ATTENDANCE_WRITE_ROLES and WorkspacePermissionService(scope).has("attendance.all.read")
 
-    if actor_user_id is None:
-        context = getattr(
-            scope,
-            "context",
-            None,
-        )
 
-        if context is not None:
-            actor_user_id = getattr(
-                context,
-                "actor_user_id",
-                None,
-            )
+async def self_employee_id(scope):
+    actor = get_scope_actor_user_id(scope)
+    employee_id = await scope.session.scalar(select(Employee.id).where(Employee.user_id == actor))
+    if employee_id is None:
+        raise HTTPException(403, "Linked employee record required.")
+    return employee_id
 
-    if actor_user_id is None:
-        user = getattr(
-            scope,
-            "user",
-            None,
-        )
 
-        if user is not None:
-            actor_user_id = getattr(
-                user,
-                "id",
-                None,
-            )
+async def read_employee_id(scope, employee_id=None):
+    if can_read_all(scope):
+        return employee_id
+    WorkspacePermissionService(scope).require("attendance.self.read")
+    own = await self_employee_id(scope)
+    if employee_id is not None and employee_id != own:
+        raise HTTPException(403, "Only your attendance may be read.")
+    return own
 
-    if actor_user_id is None:
-        return None
 
-    if isinstance(
-        actor_user_id,
-        uuid.UUID,
-    ):
-        return actor_user_id
-
+async def workspace_zone(scope):
+    if scope.control_session is None:
+        raise HTTPException(503, "Workspace timezone unavailable.")
+    value = await scope.control_session.scalar(select(Workspace.timezone).where(Workspace.id == scope.workspace_id))
     try:
-        return uuid.UUID(
-            str(actor_user_id)
-        )
+        return ZoneInfo(value)
+    except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
+        raise HTTPException(409, "Workspace timezone needs configuration.") from exc
 
-    except (
-        TypeError,
-        ValueError,
-    ):
-        return None
+
+class SelfAttendanceEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_type: AttendanceEventType
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 def require_attendance_write_access(
@@ -179,19 +171,9 @@ def require_attendance_write_access(
     the authorized tenant scope.
     """
 
-    role_key = get_scope_role(
-        scope
-    )
-
-    if (
-        role_key
-        not in ATTENDANCE_WRITE_ROLES
-    ):
-        raise ValidationError(
-            "Owner or admin workspace role "
-            "is required to modify "
-            "attendance records."
-        )
+    if not can_read_all(scope):
+        raise HTTPException(403, "Owner or admin attendance access required.")
+    WorkspacePermissionService(scope).require("attendance.manage")
 
 
 # =========================================================
@@ -228,10 +210,10 @@ async def record_attendance_event(
     payload: AttendanceEventCreateRequest,
     scope: TenantScope,
 ) -> AttendanceEventResponse:
-    service = get_attendance_service(
-        scope
-    )
-
+    WorkspacePermissionService(scope).require("attendance.self.read")
+    if employee_id != await self_employee_id(scope):
+        raise HTTPException(403, "Only your own attendance may be recorded.")
+    service = get_attendance_service(scope)
     return await service.record_event(
         employee_id=employee_id,
         actor_user_id=(
@@ -240,7 +222,44 @@ async def record_attendance_event(
             )
         ),
         request=payload,
+        zone=await workspace_zone(scope),
     )
+
+
+def _attendance_read_error(stage: str, exc: SQLAlchemyError) -> HTTPException:
+    original = getattr(exc, "orig", None)
+    code = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    safe_code = code if isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{5}", code) else "unknown"
+    safe_stage = stage if stage in {"workspace_timezone", "tenant_attendance"} else "unknown"
+    logging.getLogger(__name__).warning("attendance_read_failed stage=%s sqlstate=%s", safe_stage, safe_code)
+    return HTTPException(503, f"Attendance read failed ({safe_stage}, SQLSTATE {safe_code}). Ask your administrator to review the database schema or connection.")
+
+
+@router.get("/self/status")
+async def self_attendance_status(scope: TenantScope):
+    WorkspacePermissionService(scope).require("attendance.self.read")
+    # The control-session dependency otherwise labels tenant SQL errors as
+    # control database failures. Record only stage and validated SQLSTATE.
+    actor = get_scope_actor_user_id(scope)
+    try:
+        zone = await workspace_zone(scope)
+    except SQLAlchemyError as exc:
+        raise _attendance_read_error("workspace_timezone", exc) from None
+    try:
+        return await get_attendance_service(scope).self_status(actor, zone)
+    except SQLAlchemyError as exc:
+        raise _attendance_read_error("tenant_attendance", exc) from None
+
+
+@router.post("/self/events", response_model=AttendanceEventResponse, status_code=201)
+async def self_attendance_event(payload: SelfAttendanceEvent, scope: TenantScope):
+    WorkspacePermissionService(scope).require("attendance.self.read")
+    zone = await workspace_zone(scope)
+    return await get_attendance_service(scope).record_event(employee_id=await self_employee_id(scope),
+        actor_user_id=get_scope_actor_user_id(scope), zone=zone,
+        expected_revision=payload.expected_revision,
+        request=AttendanceEventCreateRequest(event_type=payload.event_type,
+            occurred_at=datetime.now(timezone.utc), source=AttendanceSource.WEB))
 
 
 # =========================================================
@@ -283,7 +302,7 @@ async def list_attendance_records(
     )
 
     return await service.list_days(
-        employee_id=employee_id,
+        employee_id=await read_employee_id(scope, employee_id),
         start_date=start_date,
         end_date=end_date,
         status=attendance_status,
@@ -306,6 +325,12 @@ async def get_attendance_record(
         scope
     )
 
+    if not can_read_all(scope):
+        own = await read_employee_id(scope)
+        record_id = await scope.session.scalar(select(AttendanceRecord.id).where(
+            AttendanceRecord.id == attendance_record_id, AttendanceRecord.employee_id == own))
+        if record_id is None:
+            raise HTTPException(404, "Attendance record not found.")
     return await service.get_day(
         attendance_day_id=(
             attendance_record_id
@@ -334,6 +359,7 @@ async def update_attendance_record(
 
     return await service.update_day(
         payload,
+        actor_user_id=get_scope_actor_user_id(scope),
         attendance_day_id=(
             attendance_record_id
         ),
@@ -366,7 +392,7 @@ async def get_employee_attendance_summary(
     )
 
     return await service.employee_summary(
-        employee_id=employee_id,
+        employee_id=await read_employee_id(scope, employee_id),
         start_date=start_date,
         end_date=end_date,
     )

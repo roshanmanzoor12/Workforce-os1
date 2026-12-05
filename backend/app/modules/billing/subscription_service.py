@@ -71,6 +71,7 @@ class SubscriptionService:
             )
         )
 
+        subscription.purchased_device_limit = None
         subscription.plan_code = (
             plan_code
         )

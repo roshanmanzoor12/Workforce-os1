@@ -90,6 +90,7 @@ def workspace_cleanup_route(path: str, method: str) -> bool:
     if not tail:
         return False
     if method.upper() == 'POST':
-        return ((tail[0] in {'live-monitoring', 'meetings'} and tail[-1] in {'end', 'cancel', 'deny', 'fail'}) or
+        return (tail in [['agent-runtime', 'stop'], ['agent-runtime', 'stop-workspace']] or
+                (tail[0] in {'live-monitoring', 'meetings'} and tail[-1] in {'end', 'cancel', 'deny', 'fail'}) or
                 (tail[0] == 'channels' and tail[-1] in {'leave', 'stop'}))
     return method.upper() == 'DELETE' and tail[0] == 'live-monitoring'

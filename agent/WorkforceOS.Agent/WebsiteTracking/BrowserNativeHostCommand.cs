@@ -1,3 +1,4 @@
+using WorkforceOS.Agent.Runtime;
 using Microsoft.Extensions.Logging;
 
 namespace WorkforceOS.Agent.WebsiteTracking;
@@ -73,6 +74,11 @@ public sealed class BrowserNativeHostCommand
                 break;
             }
 
+            if (!await LocalObservationPermission.CheckAsync(cancellationToken))
+            {
+                await WriteResponseAsync(output, false, "Work permission inactive", cancellationToken);
+                continue;
+            }
             if (
                 !_validator.TryConvert(
                     message,
@@ -112,6 +118,11 @@ public sealed class BrowserNativeHostCommand
 
             try
             {
+                if (!await LocalObservationPermission.CheckAsync(cancellationToken))
+                {
+                    await WriteResponseAsync(output, false, "Work permission inactive", cancellationToken);
+                    continue;
+                }
                 WebsiteTrackingPipeAck ack =
                     await _pipeClient.SendAsync(
                         normalized,

@@ -1,0 +1,17 @@
+const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');const ts=require('typescript');const vm=require('node:vm');
+const root=process.argv[2]||path.join(__dirname,'..','payload');
+const files=['apps/web/lib/workspace/runtime-logout.ts','apps/web/contexts/workspace-context.tsx','apps/web/services/auth.service.ts','apps/web/components/monitoring/monitoring-consent-gate.tsx'];
+const compiled={};
+for(const file of files){const src=fs.readFileSync(path.join(root,file),'utf8');const r=ts.transpileModule(src,{fileName:file,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,strict:true}});const errs=r.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error);assert.equal(errs.length,0,JSON.stringify(errs));compiled[file]=r.outputText;console.log('PASS TS syntax:',file);}
+const exportsObj={};vm.runInNewContext(compiled[files[0]],{exports:exportsObj});assert.equal(exportsObj.runtimeLogoutPending(),false);exportsObj.beginRuntimeLogout();assert.equal(exportsObj.runtimeLogoutPending(),true);exportsObj.finishRuntimeLogout();assert.equal(exportsObj.runtimeLogoutPending(),false);console.log('PASS logout barrier lifecycle');
+const disposeA=exportsObj.registerRuntimeWorkspace('u','a');const disposeB=exportsObj.registerRuntimeWorkspace('u','b');disposeA();assert.equal(exportsObj.currentRuntimeWorkspace('u'),'b');assert.equal(exportsObj.currentRuntimeWorkspace('other'),undefined);disposeB();assert.equal(exportsObj.currentRuntimeWorkspace('u'),undefined);console.log('PASS per-tab workspace registration and stale cleanup');
+// Run actual auth service code with synthetic API, storage and timer dependencies.
+async function check(failStop,all){
+ const unregister=exportsObj.registerRuntimeWorkspace('fixture-user','fixture-workspace');
+ let auth={accessToken:'fixture-access',refreshToken:'fixture-refresh',user:{id:'fixture-user'}};let calls=[];
+ const api={request:async(p,i,o)=>{calls.push('stop');assert.equal(p,'/workspaces/fixture-workspace/agent-runtime/stop-workspace');assert.equal(i.method,'POST');assert.equal(o.token,'fixture-access');assert.equal(o.retryOnUnauthorized,false);assert.equal(exportsObj.runtimeLogoutPending(),true);if(failStop)throw Error('offline');return {ended:true};},post:async(p,b,o)=>{calls.push(p);assert.equal(exportsObj.runtimeLogoutPending(),true);if(!all)assert.equal(b.refresh_token,'fixture-refresh');return {success:true};}};
+ const mockRequire=p=>p.includes('/api/client')?{api}:p.includes('/user-preference')?{readUserWorkspacePreference:(u,k)=>{assert.equal(u,'fixture-user');assert.equal(k,'id');return 'fixture-workspace';}}:p.includes('/runtime-logout')?exportsObj:p.includes('/auth/session')?{getAuthSession:()=>auth,clearAuthSession:()=>{calls.push('clear');auth=null;}}: (()=>{throw Error(p);})();
+ const e={};vm.runInNewContext(compiled[files[2]],{exports:e,require:mockRequire,AbortController,setTimeout,clearTimeout,console:{warn:()=>{}}});
+ await (all?e.authService.logoutAll():e.authService.logout());assert.deepEqual(calls,['stop',all?'/auth/logout-all':'/auth/logout','clear']);assert.equal(exportsObj.runtimeLogoutPending(),false);assert.equal(auth,null);unregister();
+}
+(async()=>{for(const [fail,all] of [[false,false],[true,false],[false,true],[true,true]]){await check(fail,all);console.log('PASS auth logout scenario:',{failStop:fail,all});}})().catch(e=>{console.error(e);process.exitCode=1;});

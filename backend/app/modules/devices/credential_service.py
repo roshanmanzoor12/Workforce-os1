@@ -538,6 +538,38 @@ class DeviceCredentialService:
         )
 
     # =====================================================
+    # RECOVERY CREDENTIAL: staged, original stays active until ACK
+    # =====================================================
+
+    async def issue_staged_recovery_credential(
+        self, *, device_id: uuid.UUID, expires_at: datetime,
+    ) -> DeviceCredentialIssueResult:
+        """Create short-lived replacement WITHOUT revoking existing credentials.
+
+        Used only for owner-authorized recovery of the exact same tenant
+        device/employee. Confirmation later revokes every other active secret.
+        """
+        from sqlalchemy import select
+        device = await self._require_authenticatable_device(device_id)
+        if expires_at <= self._now():
+            raise ValidationError("Recovery credential must expire in the future")
+        # Serialize next_version() against the Device row, including recoveries.
+        await self.session.execute(select(Device).where(Device.id == device.id).with_for_update())
+        version = await self.repository.get_next_version(device.id)
+        secret, secret_hash = await self._generate_unique_secret()
+        credential = await self.repository.create_credential(
+            device_id=device.id, secret_hash=secret_hash,
+            secret_prefix=self._build_secret_prefix(secret), version=version,
+            status=DEVICE_CREDENTIAL_STATUS_ACTIVE, is_active=True,
+            issued_at=self._now(), expires_at=expires_at,
+        )
+        await self.session.commit()
+        await self.session.refresh(credential)
+        return DeviceCredentialIssueResult(
+            device_secret=secret, credential=self._to_public(credential),
+        )
+
+    # =====================================================
     # ROTATE CREDENTIAL
     # =====================================================
 

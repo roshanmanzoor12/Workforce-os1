@@ -30,6 +30,10 @@ public sealed record DeviceCredentials
     } =
         CurrentFormatVersion;
 
+    // True until the backend confirms local credential storage and revokes old
+    // credentials. Agent status/monitoring must not claim enrollment before ACK.
+    public bool RecoveryPending { get; init; } = false;
+
     public bool IsValid()
     {
         return

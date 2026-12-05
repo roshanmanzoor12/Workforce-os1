@@ -1,54 +1,12 @@
-const LAST_WORKSPACE_KEY =
-  "workforce_os_last_workspace_id";
+import { getAuthSession } from "@/lib/auth/session";
+import { readUserWorkspacePreference, writeUserWorkspacePreference } from "@/lib/workspace/user-preference";
 
-function canUseStorage():
-  boolean {
-  return (
-    typeof window !==
-    "undefined"
-  );
+export function getLastWorkspaceId(): string | null {
+  return readUserWorkspacePreference(getAuthSession()?.user?.id, "id");
 }
-
-export function getLastWorkspaceId():
-  string | null {
-  if (
-    !canUseStorage()
-  ) {
-    return null;
-  }
-
-  return (
-    window.localStorage.getItem(
-      LAST_WORKSPACE_KEY,
-    )
-  );
+export function saveLastWorkspaceId(workspaceId: string): void {
+  writeUserWorkspacePreference(getAuthSession()?.user?.id, "id", workspaceId);
 }
-
-export function saveLastWorkspaceId(
-  workspaceId:
-    string,
-): void {
-  if (
-    !canUseStorage()
-  ) {
-    return;
-  }
-
-  window.localStorage.setItem(
-    LAST_WORKSPACE_KEY,
-    workspaceId,
-  );
-}
-
-export function clearLastWorkspaceId():
-  void {
-  if (
-    !canUseStorage()
-  ) {
-    return;
-  }
-
-  window.localStorage.removeItem(
-    LAST_WORKSPACE_KEY,
-  );
+export function clearLastWorkspaceId(): void {
+  writeUserWorkspacePreference(getAuthSession()?.user?.id, "id", null);
 }

@@ -31,7 +31,7 @@ public sealed class LiveScreenInboxWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var tracker = new LiveScreenInboxStateTracker();
-        var handled = new HashSet<Guid>();
+        var handled = new HashSet<Guid>(); // IDs only; bounded by Agent lifetime.
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -45,61 +45,21 @@ public sealed class LiveScreenInboxWorker : BackgroundService
                             (s.Status == "requested" || s.Status == "accepted" || s.Status == "active"))
                         .ToList();
                     _logger.LogInformation("Live-screen inbox poll: sessions={Count} consent={Consent} authorized={Authorized}", valid.Count, inbox.ConsentGranted, inbox.CaptureAuthorized);
-                    var liveIds = valid.Select(s => s.SessionId).ToHashSet();
-                    handled.IntersectWith(liveIds);
-
-                    foreach (var item in valid)
+                    // R7: only a fresh explicit employee decision can start a native session.
+                    // Never replay a previous active session or saved approval after a restart.
+                    foreach (var item in valid.Where(s => s.Status == "requested"))
                     {
-                        if (handled.Contains(item.SessionId)) continue;
-                        if (item.Status == "requested")
-                        {
-                            // Stored employee consent means no popup; otherwise the
-                            // interactive companion asks the employee visibly.
-                            // Explicit saved screen-only approval must be paired with a real visible Companion indicator.
-                            // Otherwise ask the employee to Accept/Decline for this request.
-                            var prepared = inbox.ConsentGranted && await CompanionRequestNotifier.PrepareIndicatorAsync(
-                                item.SessionId, stoppingToken);
-                            var decision = prepared ? "accept" : await CompanionRequestNotifier.RequestDecisionAsync(
-                                item.SessionId, item.ExpiresAt, stoppingToken);
-                            if (decision is "accept" or "decline")
-                            {
-                                var accepted = decision == "accept";
-                                var status = await _client.DecideAsync(credentials, item.SessionId, accepted, stoppingToken);
-                                if (!accepted || status != "accepted")
-                                {
-                                    handled.Add(item.SessionId);
-                                    _logger.LogInformation("Live-screen session {SessionId} employee decision: {Status}.", item.SessionId, status);
-                                    continue;
-                                }
-                                var activatedStatus = await _client.ActivateAsync(credentials, item.SessionId, stoppingToken);
-                                if (activatedStatus != "active")
-                                {
-                                    _logger.LogWarning("Live-screen activation pending for {SessionId}: {Status}", item.SessionId, activatedStatus);
-                                    continue;
-                                }
-                            }
-                            else continue;
-                        }
-                        else if (item.Status == "accepted")
-                        {
-                            // Employee has already accepted. Retry activation, never fabricate approval.
-                            var activatedStatus = await _client.ActivateAsync(credentials, item.SessionId, stoppingToken);
-                            if (activatedStatus != "active")
-                            {
-                                _logger.LogWarning("Live-screen activation retry pending for {SessionId}: {Status}", item.SessionId, activatedStatus);
-                                continue;
-                            }
-                        }
-
-                        // Recovery path: an active session can outlive an agent or
-                        // companion restart. Re-send its authenticated start command.
+                        if (!handled.Add(item.SessionId)) continue;
+                        var decision = await CompanionRequestNotifier.RequestDecisionAsync(
+                            item.SessionId, item.ExpiresAt, stoppingToken);
+                        if (decision is not ("accept" or "decline")) continue;
+                        bool accepted = decision == "accept";
+                        var status = await _client.DecideAsync(credentials, item.SessionId, accepted, stoppingToken);
+                        if (!accepted || status != "accepted") continue;
+                        if (await _client.ActivateAsync(credentials, item.SessionId, stoppingToken) != "active") continue;
                         var started = await CompanionRequestNotifier.StartCaptureAsync(
                             item.SessionId, _options.ApiBaseUrl, credentials, stoppingToken);
-                        if (started)
-                        {
-                            handled.Add(item.SessionId);
-                            _logger.LogInformation("Live-screen session {SessionId} capture start sent (status {Status}).", item.SessionId, item.Status);
-                        }
+                        if (!started) await _client.StopAsync(credentials, item.SessionId, stoppingToken);
                     }
 
                     var change = tracker.Observe(inbox, DateTimeOffset.UtcNow);
@@ -118,5 +78,3 @@ public sealed class LiveScreenInboxWorker : BackgroundService
     }
 
 }
-
-

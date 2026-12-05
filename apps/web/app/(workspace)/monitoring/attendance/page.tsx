@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 
 import { useWorkspace } from "@/contexts/workspace-context";
+import { OwnerAttendanceReview } from "@/components/monitoring/owner-attendance-review";
 import { WorkspaceRequired } from "@/components/workspace/workspace-required";
 import { hasAnyPermission } from "@/lib/workspace/access";
 import { attendanceService } from "@/services/attendance.service";
@@ -591,6 +592,8 @@ export default function MonitoringAttendancePage() {
             </button>
           </div>
         </header>
+
+        <OwnerAttendanceReview day={day} />
 
         {!canRead ? (
           <div className="ma-error">

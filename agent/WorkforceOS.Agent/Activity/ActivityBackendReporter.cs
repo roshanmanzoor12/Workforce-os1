@@ -31,6 +31,8 @@ public sealed class ActivityBackendReporter
             logger;
     }
 
+    public void DiscardPending() => _runtimeState.DiscardPending();
+
     public async Task<bool> TryReportLatestAsync(
         DeviceCredentials credentials,
         CancellationToken cancellationToken = default
@@ -48,6 +50,13 @@ public sealed class ActivityBackendReporter
             observation is null
         )
         {
+            return false;
+        }
+
+        if (observation.ObservedAt < DateTimeOffset.UtcNow.AddSeconds(-60) ||
+            observation.ObservedAt > DateTimeOffset.UtcNow.AddSeconds(5))
+        {
+            DiscardPending();
             return false;
         }
 

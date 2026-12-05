@@ -118,6 +118,41 @@ public sealed class WorkforceApiClient
     }
 
     // =====================================================
+    // CONFIRM RECOVERY AFTER DPAPI CREDENTIAL WRITE
+    // =====================================================
+
+    public async Task ConfirmRecoveryAsync(
+        DeviceCredentials credentials,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ValidateCredentials(credentials);
+        using HttpClient client = _httpClientFactory.CreateClient(HttpClientName);
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            "/api/v1/device-registration/confirm-recovery",
+            new { device_uuid = credentials.DeviceUuid, device_secret = credentials.DeviceSecret },
+            JsonOptions, cancellationToken
+        );
+        if (!response.IsSuccessStatusCode)
+        {
+            // Do not emit the secret or request/response bodies in exception text.
+            throw new WorkforceApiException(
+                "Existing-device recovery confirmation failed (HTTP " +
+                ((int)response.StatusCode).ToString() + "). The new secret is retained locally for safe retry.",
+                response.StatusCode
+            );
+        }
+        using JsonDocument body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(cancellationToken)
+        );
+        if (!body.RootElement.TryGetProperty("confirmed", out JsonElement confirmed) ||
+            confirmed.ValueKind != JsonValueKind.True)
+        {
+            throw new WorkforceApiException("Existing-device recovery was not confirmed.", response.StatusCode);
+        }
+    }
+
+    // =====================================================
     // AUTHENTICATED DEVICE IDENTITY
     // =====================================================
 

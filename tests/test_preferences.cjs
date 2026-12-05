@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'); const fs=require('node:fs'); const path=require('node:path'); const ts=require('typescript');
+const filename=path.join(__dirname,'../payload/apps/web/lib/workspace/user-preference.ts');
+const output=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
+assert.equal(output.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
+const m={exports:{}};new Function('exports','module',output.outputText)(m.exports,m);
+const {readUserWorkspacePreference:read,writeUserWorkspacePreference:write}=m.exports;
+const values=new Map();global.window={localStorage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)}};
+write('A','id','workspace-a');write('B','id','workspace-b');assert.equal(read('A','id'),'workspace-a');assert.equal(read('B','id'),'workspace-b');
+write('A','mode','workspace');write('B','mode','personal');assert.equal(read('A','mode'),'workspace');assert.equal(read('B','mode'),'personal');
+write(null,'id','bad');assert.equal(read(null,'id'),null);assert.equal(values.size,4);
+write('A','id',null);assert.equal(read('A','id'),null);assert.equal(read('B','id'),'workspace-b');
+global.window={get localStorage(){throw Error('blocked')}};assert.doesNotThrow(()=>write('A','id','x'));assert.equal(read('A','id'),null);
+delete global.window;assert.equal(read('A','id'),null);assert.doesNotThrow(()=>write('A','id','x'));
+console.log('PASS: 6 browser preference scenarios');

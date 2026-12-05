@@ -14,7 +14,7 @@ public static class CompanionRequestNotifier
         if (sessionId == Guid.Empty || expiresAt <= DateTimeOffset.UtcNow) return null;
         try
         {
-            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(60));
             await pipe.ConnectAsync(timeout.Token);
@@ -35,7 +35,7 @@ public static class CompanionRequestNotifier
         if (sessionId == Guid.Empty) return false;
         try
         {
-            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
             await pipe.ConnectAsync(timeout.Token);
@@ -57,7 +57,7 @@ public static class CompanionRequestNotifier
         if (sessionId == Guid.Empty || !credentials.IsValid() || string.IsNullOrWhiteSpace(apiBase)) return false;
         try
         {
-            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             await pipe.ConnectAsync(timeout.Token);

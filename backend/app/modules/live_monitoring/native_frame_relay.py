@@ -33,6 +33,7 @@ class _Lease:
     viewer_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     latest_frame: bytes | None = None
     sequence: int = 0
+    frame_at: float = 0.0
     changed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -92,6 +93,7 @@ class NativeFrameRelay:
             if not lease.approved:
                 raise RelayError("Employee consent required")
             lease.latest_frame = bytes(jpeg)
+            lease.frame_at = time.monotonic()
             lease.sequence += 1
             previous = lease.changed
             lease.changed = asyncio.Event()
@@ -102,7 +104,7 @@ class NativeFrameRelay:
                        viewer_token: str, after: int = 0) -> tuple[int, bytes | None]:
         async with self._lock:
             lease = self._valid(session_id, viewer_token, "viewer", workspace_id)
-            if not lease.approved or lease.sequence <= after:
+            if not lease.approved or lease.sequence <= after or time.monotonic() - lease.frame_at > 5:
                 return lease.sequence, None
             return lease.sequence, lease.latest_frame
 

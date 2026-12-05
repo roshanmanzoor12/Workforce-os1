@@ -399,6 +399,8 @@ class DeviceRegistrationResponse(
 
     credential: DeviceRegistrationCredential
 
+    recovery_confirmation_required: bool = False
+
 
 # =========================================================
 # STANDARD MUTATION RESPONSE

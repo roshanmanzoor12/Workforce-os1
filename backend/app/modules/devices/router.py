@@ -377,3 +377,7 @@ __all__ = [
     "revoke_device",
     "router",
 ]
+
+# WFOS_DEVICE_COMPONENT_HEALTH_V7
+from app.modules.devices.component_health import get_component_health as _wfos_component_health
+router.add_api_route("/component-health/summary", _wfos_component_health, methods=["GET"], summary="Read device component evidence")

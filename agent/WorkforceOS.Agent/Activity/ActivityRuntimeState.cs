@@ -18,6 +18,18 @@ public sealed class ActivityRuntimeState
     private string?
         _lastError;
 
+    // Drop volatile observations when permission is absent. Historical server data is untouched.
+    public void DiscardPending()
+    {
+        lock (_sync)
+        {
+            _latestObservation = null;
+            _lastReceivedAt = null;
+            _lastReportAt = null;
+            _lastError = null;
+        }
+    }
+
     public void RecordObservation(
         ActivitySessionObservation observation
     )

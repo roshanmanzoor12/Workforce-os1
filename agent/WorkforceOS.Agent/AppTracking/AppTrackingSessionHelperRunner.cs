@@ -1,3 +1,4 @@
+using WorkforceOS.Agent.Runtime;
 using System.Diagnostics;
 using System.Security.Principal;
 
@@ -76,6 +77,11 @@ public sealed class AppTrackingSessionHelperRunner
         {
             try
             {
+                if (!await LocalObservationPermission.CheckAsync(cancellationToken))
+                {
+                    await Task.Delay(1000, cancellationToken);
+                    continue;
+                }
                 ForegroundAppSnapshot? snapshot =
                     _detector.GetForegroundApplication(
                         _options.CaptureWindowTitles);
@@ -102,6 +108,7 @@ public sealed class AppTrackingSessionHelperRunner
                                 observation.ObservedAt,
                         };
 
+                    if (!await LocalObservationPermission.CheckAsync(cancellationToken)) continue;
                     await _pipeClient.SendAsync(
                         payload,
                         PipeTimeout,

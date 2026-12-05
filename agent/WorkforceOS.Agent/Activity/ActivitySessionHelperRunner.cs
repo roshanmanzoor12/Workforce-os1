@@ -1,3 +1,4 @@
+using WorkforceOS.Agent.Runtime;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -97,6 +98,13 @@ public sealed class ActivitySessionHelperRunner
         {
             try
             {
+                if (!await LocalObservationPermission.CheckAsync(cancellationToken))
+                {
+                    lastSentState = null;
+                    lastSentAt = null;
+                    await Task.Delay(1000, cancellationToken);
+                    continue;
+                }
                 LastInputSnapshot inputSnapshot =
                     _lastInputDetector
                         .GetSnapshot();
@@ -150,6 +158,8 @@ public sealed class ActivitySessionHelperRunner
                                 stateSnapshot.ObservedAt
                         };
 
+                    if (!await LocalObservationPermission.CheckAsync(cancellationToken))
+                        continue;
                     await _pipeClient
                         .SendAsync(
                             observation,

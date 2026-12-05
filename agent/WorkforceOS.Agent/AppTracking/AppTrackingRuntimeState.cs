@@ -13,6 +13,18 @@ public sealed class AppTrackingRuntimeState
 
     private string? _lastError;
 
+    // Drop volatile observations when permission is absent. Historical server data is untouched.
+    public void DiscardPending()
+    {
+        lock (_sync)
+        {
+            _latestObservation = null;
+            _lastReceivedAt = null;
+            _lastReportedAt = null;
+            _lastError = null;
+        }
+    }
+
     public void RecordObservation(
         AppTrackingSessionObservation observation)
     {

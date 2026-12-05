@@ -1,0 +1,11 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+import {api} from "@/lib/api/client";
+import {getAuthSession} from "@/lib/auth/session";
+import {useWorkspace} from "@/contexts/workspace-context";
+type Capacity={plan:string;subscription_status:string;registered_devices:number;device_limit:number|null;available_devices:number|null;billing_exempt:boolean;can_enroll_within_account_cap:boolean};
+function AccountCapacity(){const [data,setData]=useState<Capacity|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+async function load(){setData(null);setError("");const auth=getAuthSession();if(!auth?.user?.id||!auth.accessToken){setError("Sign in again.");return;}setBusy(true);const same=()=>alive.current&&getAuthSession()?.user?.id===auth.user?.id&&getAuthSession()?.accessToken===auth.accessToken;try{const result=await api.get<Capacity>("/billing/device-capacity",{token:auth.accessToken,retryOnUnauthorized:false});if(same())setData(result);}catch(e){if(same())setError(e instanceof Error?e.message:"Capacity unavailable.");}finally{if(alive.current)setBusy(false);}}
+return <main style={{maxWidth:900,margin:"24px auto",padding:24}}><a href="/billing">← Billing</a><h1>Account device capacity</h1><p>Read-only total for your billing account across its workspaces. Offline devices retain seats. This is not a workspace allocation editor or an enrollment guarantee.</p><button className="button button--primary" disabled={busy} onClick={()=>void load()}>Refresh capacity</button>{busy&&<p role="status">Checking capacity…</p>}{error&&<p role="alert">{error}</p>}{data&&<dl><dt>Plan</dt><dd>{data.plan}</dd><dt>Subscription</dt><dd>{data.subscription_status}</dd><dt>Registered devices</dt><dd>{data.registered_devices}</dd><dt>Limit</dt><dd>{data.billing_exempt?"Exempt":data.device_limit??"Not configured"}</dd><dt>Available</dt><dd>{data.available_devices??"Not capped or unavailable"}</dd><dt>Account capacity</dt><dd>{data.can_enroll_within_account_cap?"Within account capacity":"Unavailable / exhausted"}</dd></dl>}</main>;}
+
+export default function Page(){const {user}=useWorkspace();return user?.id?<AccountCapacity key={user.id}/>:<p>Sign in to check account capacity.</p>;}

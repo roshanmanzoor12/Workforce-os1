@@ -28,6 +28,8 @@ class BillingPlanPublic(BaseModel):
         ge=0
     )
 
+    device_limit: int | None = Field(default=None, ge=0)
+
     monitoring_enabled: bool
     live_screen_enabled: bool
     advanced_analytics_enabled: bool

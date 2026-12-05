@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+from app.modules.agent_runtime.ingestion_guard import require_work_ingestion
+
 from fastapi import (
     APIRouter,
     Depends,
+    HTTPException,
     status,
 )
 
 from sqlalchemy import select
 from app.db.tenant import tenant_session
+from app.modules.devices.assignment import (
+    resolve_and_sync_device_employee,
+)
 from app.modules.devices.models import Device
 from app.modules.app_tracking.coordinator import (
     AppTrackingCoordinator,
@@ -85,13 +91,26 @@ async def report_device_app_observation(
         authenticated_device.database_name,
         cluster_key=authenticated_device.cluster_key,
     ) as session:
+        await require_work_ingestion(session, authenticated_device, payload.observed_at)
         # Resolve attribution from the authenticated tenant-local device.
         # Never accept employee identity from an Agent request payload.
-        assigned_employee_id = await session.scalar(
-            select(Device.employee_id).where(
+        device = await session.scalar(
+            select(Device).where(
                 Device.id == authenticated_device.device_id,
                 Device.device_uuid == authenticated_device.device_uuid,
             )
+        )
+
+        if device is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Device not found.",
+            )
+
+        assigned_employee_id = await resolve_and_sync_device_employee(
+            session,
+            device=device,
+            device_uuid=authenticated_device.device_uuid,
         )
 
         coordinator = AppTrackingCoordinator(

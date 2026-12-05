@@ -64,3 +64,7 @@ class DeviceHeartbeatResponse(BaseModel):
         ge=5,
         le=300,
     )
+
+    runtime_active: bool = False
+
+    runtime_state: str = "inactive"

@@ -36,7 +36,7 @@ public sealed class LiveScreenInboxValidationTests
         {
             Sessions = new List<LiveScreenInboxItem> { new()
             {
-                SessionId = Guid.NewGuid(), Status = "active",
+                SessionId = Guid.NewGuid(), Status = "invalid",
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(1)
             }}
         }));

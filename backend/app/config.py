@@ -198,7 +198,10 @@ class Settings(BaseSettings):
     stripe_price_professional_year: str = ""
     stripe_price_business_month: str = ""
     stripe_price_business_year: str = ""
+    billing_starter_device_limit: int = Field(default=30, gt=0, le=1_000_000)
+    billing_professional_device_limit: int = Field(default=50, gt=0, le=1_000_000)
     billing_advanced_device_limit: int | None = Field(default=None, gt=0)
+    billing_custom_device_prices_json: str = "{}"
     billing_advanced_retention_days: int | None = Field(default=None, gt=0)
     billing_logo_url: str = ""
     billing_seller_name: str = "WorkforceOS"

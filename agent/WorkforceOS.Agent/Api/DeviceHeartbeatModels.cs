@@ -57,4 +57,18 @@ public sealed record DeviceHeartbeatResponse
         get;
         init;
     }
+
+    [JsonPropertyName("runtime_active")]
+    public bool RuntimeActive
+    {
+        get;
+        init;
+    }
+
+    [JsonPropertyName("runtime_state")]
+    public string RuntimeState
+    {
+        get;
+        init;
+    } = "inactive";
 }

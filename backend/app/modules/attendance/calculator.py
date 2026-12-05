@@ -61,6 +61,7 @@ def calculate_attendance_totals(
                 )
 
             active_since = occurred_at
+            check_out_at = None
 
             if check_in_at is None:
                 check_in_at = occurred_at
@@ -119,24 +120,14 @@ def calculate_attendance_totals(
             == AttendanceEventType.CHECK_OUT.value
         ):
             if break_since is not None:
-                raise AttendanceCalculationError(
-                    "End break before check-out."
-                )
-
-            if active_since is None:
-                raise AttendanceCalculationError(
-                    "Check-out has no active check-in."
-                )
-
-            worked_seconds += max(
-                0,
-                int(
-                    (
-                        occurred_at
-                        - active_since
-                    ).total_seconds()
-                ),
-            )
+                # Explicit checkout closes the current break without creating
+                # a fictitious resumed-work interval.
+                break_seconds += max(0, int((occurred_at - break_since).total_seconds()))
+                break_since = None
+            elif active_since is not None:
+                worked_seconds += max(0, int((occurred_at - active_since).total_seconds()))
+            else:
+                raise AttendanceCalculationError("Check-out has no active check-in.")
 
             active_since = None
             check_out_at = occurred_at

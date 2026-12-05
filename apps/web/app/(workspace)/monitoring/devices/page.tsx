@@ -1505,7 +1505,7 @@ export default function MonitoringDevicesPage() {
                     <span>
                       <strong>Copy enrollment details</strong>
                       <small>
-                        Use your workspace's authorized
+                        Use your workspace&apos;s authorized
                         desktop-agent registration
                       </small>
                     </span>

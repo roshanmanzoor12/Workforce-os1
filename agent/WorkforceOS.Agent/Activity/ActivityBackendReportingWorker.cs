@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WorkforceOS.Agent.Security;
+using WorkforceOS.Agent.Runtime;
 
 namespace WorkforceOS.Agent.Activity;
 
@@ -32,10 +33,14 @@ public sealed class ActivityBackendReportingWorker :
     private readonly ILogger<ActivityBackendReportingWorker>
         _logger;
 
+    private readonly AgentRuntimeGate
+        _runtimeGate;
+
     public ActivityBackendReportingWorker(
         ActivityBackendReporter backendReporter,
         DeviceCredentialStore credentialStore,
         IOptions<ActivityOptions> options,
+        AgentRuntimeGate runtimeGate,
         ILogger<ActivityBackendReportingWorker> logger
     )
     {
@@ -47,6 +52,9 @@ public sealed class ActivityBackendReportingWorker :
 
         _options =
             options.Value;
+
+        _runtimeGate =
+            runtimeGate;
 
         _logger =
             logger;
@@ -90,11 +98,25 @@ public sealed class ActivityBackendReportingWorker :
                     !credentials.IsValid()
                 )
                 {
+                    _backendReporter.DiscardPending();
                     await DelayAsync(
                         MissingCredentialDelay,
                         stoppingToken
                     );
 
+                    continue;
+                }
+
+                if (
+                    !_runtimeGate.IsActive ||
+                    !await LocalObservationPermission.CheckAsync(stoppingToken)
+                )
+                {
+                    _backendReporter.DiscardPending();
+                    await DelayAsync(
+                        TimeSpan.FromSeconds(5),
+                        stoppingToken
+                    );
                     continue;
                 }
 

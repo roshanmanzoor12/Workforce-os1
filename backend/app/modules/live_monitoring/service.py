@@ -722,7 +722,7 @@ class LiveMonitoringService:
             visible_indicator_required=True,
             expires_at=now + timedelta(seconds=self.LIVE_REQUEST_TTL_SECONDS),
             transport="native_agent",
-            metadata_json={"approval_required": True},
+            metadata_json={"approval_required": True, "manual_request_v1": bool(commit)},
         )
         item = await self.repository.create_live_session(item)
         # Manual requests commit now; coordinator commits request and mapping together.
@@ -1048,4 +1048,3 @@ __all__ = [
     "LiveMonitoringPermissionError",
     "LiveMonitoringService",
 ]
-

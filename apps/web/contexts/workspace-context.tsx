@@ -16,7 +16,6 @@ import {
 
 import {
   ApiError,
-  api,
 } from "@/lib/api/client";
 
 import {
@@ -72,27 +71,9 @@ import type {
 } from "@/types/workspace-roles";
 
 
-const WORKSPACE_STORAGE_KEY =
-  "workforce_current_workspace_id";
+import { readUserWorkspacePreference, writeUserWorkspacePreference } from "@/lib/workspace/user-preference";
 
-const APP_MODE_STORAGE_KEY =
-  "workforce_app_mode";
-
-
-const AGENT_RUNTIME_HEARTBEAT_SECONDS =
-  15;
-
-type AgentRuntimeStartResponse = {
-  session_id: string;
-  state?: string;
-  device_ids?: string[];
-};
-
-type AgentRuntimeResponse = {
-  session_id?: string;
-  state?: string;
-  active?: boolean;
-};
+import { registerRuntimeWorkspace } from "@/lib/workspace/runtime-logout";
 
 export type AppMode =
   | "personal"
@@ -425,105 +406,25 @@ const WorkspaceContext =
   );
 
 
-function readStoredMode():
-  AppMode | null {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return null;
-  }
-
-
-  const value =
-    window.localStorage.getItem(
-      APP_MODE_STORAGE_KEY,
-    );
-
-
-  if (
-    value ===
-      "personal" ||
-    value ===
-      "workspace"
-  ) {
-    return value;
-  }
-
-
-  return null;
+function currentPreferenceUser(): string | undefined {
+  return getAuthSession()?.user?.id;
 }
-
-
-function storeMode(
-  value:
-    AppMode,
-): void {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return;
-  }
-
-
-  window.localStorage.setItem(
-    APP_MODE_STORAGE_KEY,
-    value,
-  );
+function readStoredMode(): AppMode | null {
+  const value = readUserWorkspacePreference(currentPreferenceUser(), "mode");
+  return value === "workspace" || value === "personal" ? value : null;
 }
-
-
-function readStoredWorkspaceId():
-  string | null {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return null;
-  }
-
-
-  return window.localStorage.getItem(
-    WORKSPACE_STORAGE_KEY,
-  );
+function storeMode(value: AppMode): void {
+  writeUserWorkspacePreference(currentPreferenceUser(), "mode", value);
 }
-
-
-function storeWorkspaceId(
-  workspaceId:
-    string,
-): void {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return;
-  }
-
-
-  window.localStorage.setItem(
-    WORKSPACE_STORAGE_KEY,
-    workspaceId,
-  );
+function readStoredWorkspaceId(): string | null {
+  return readUserWorkspacePreference(currentPreferenceUser(), "id");
 }
-
-
-function clearStoredWorkspaceId():
-  void {
-  if (
-    typeof window ===
-    "undefined"
-  ) {
-    return;
-  }
-
-
-  window.localStorage.removeItem(
-    WORKSPACE_STORAGE_KEY,
-  );
+function storeWorkspaceId(workspaceId: string): void {
+  writeUserWorkspacePreference(currentPreferenceUser(), "id", workspaceId);
 }
-
+function clearStoredWorkspaceId(): void {
+  writeUserWorkspacePreference(currentPreferenceUser(), "id", null);
+}
 
 export function WorkspaceProvider({
   children,
@@ -675,7 +576,7 @@ export function WorkspaceProvider({
             (item) =>
               item.membership
                 .status ===
-              "active",
+              "active" && item.workspace.is_active && item.workspace.status !== "archived",
           );
 
 
@@ -799,12 +700,6 @@ export function WorkspaceProvider({
 
     const billingRequestSequence = useRef(0);
     const userRevision = useRef(0);
-    const agentRuntimeRef = useRef<{
-      workspaceId: string;
-      sessionId: string;
-    } | null>(null);
-    const agentRuntimeGeneration = useRef(0);
-
     const updateUser = useCallback((next: AuthUser) => {
       if (getAuthSession()?.user?.id !== next.id) return;
       userRevision.current += 1;
@@ -829,7 +724,8 @@ export function WorkspaceProvider({
       const readRevision = userRevision.current;
       const readOwner = getAuthSession()?.user?.id;
       const currentUser = await authService.getVerifiedCurrentUser();
-      if (readRevision === userRevision.current && (!readOwner || getAuthSession()?.user?.id === readOwner)) {
+      if (!readOwner || getAuthSession()?.user?.id !== readOwner || currentUser.user.id !== readOwner) return;
+      if (readRevision === userRevision.current) {
         setUser(currentUser.user);
       }
 
@@ -842,6 +738,7 @@ export function WorkspaceProvider({
           billingService.getWorkspaceAccess(),
         ]);
 
+      if (getAuthSession()?.user?.id !== readOwner) return;
       const results = [workspaceResult, subscriptionResult, entitlementResult, accessResult];
       for (const result of results) {
         if (result.status === "rejected" && result.reason instanceof ApiError && result.reason.status === 401) {
@@ -954,6 +851,8 @@ export function WorkspaceProvider({
         }
 
 
+        const requestUserId = getAuthSession()?.user?.id;
+        if (!requestUserId) return;
         const requestId =
           workspaceRequestSequence.current +
           1;
@@ -983,7 +882,7 @@ export function WorkspaceProvider({
           if (
             workspaceRequestSequence
               .current !==
-            requestId
+            requestId || getAuthSession()?.user?.id !== requestUserId
           ) {
             return;
           }
@@ -999,7 +898,7 @@ export function WorkspaceProvider({
           if (
             workspaceRequestSequence
               .current !==
-            requestId
+            requestId || getAuthSession()?.user?.id !== requestUserId
           ) {
             return;
           }
@@ -1096,9 +995,12 @@ export function WorkspaceProvider({
           );
 
 
+          const requestUserId = getAuthSession()?.user?.id;
+          if (!requestUserId) return;
           const response =
             await workspacesService
               .list();
+          if (getAuthSession()?.user?.id !== requestUserId) return;
 
 
           setWorkspaces(
@@ -1200,148 +1102,9 @@ export function WorkspaceProvider({
   }, [user?.id]);
 
   useEffect(() => {
-    const runtimeWorkspaceId = currentWorkspaceId;
-    const runtimeUserId = user?.id;
-    const authSession = getAuthSession();
-
-    if (
-      mode !== "workspace" ||
-      !runtimeWorkspaceId ||
-      !runtimeUserId ||
-      !authSession?.accessToken
-    ) {
-      return;
-    }
-
-    const generation =
-      agentRuntimeGeneration.current + 1;
-
-    agentRuntimeGeneration.current =
-      generation;
-
-    let cancelled = false;
-    let stopping = false;
-    let heartbeatTimer: number | null = null;
-
-    const stopRuntime = async () => {
-      if (stopping) return;
-
-      stopping = true;
-
-      if (heartbeatTimer !== null) {
-        window.clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
-
-      const current =
-        agentRuntimeRef.current;
-
-      if (
-        !current ||
-        current.workspaceId !==
-          runtimeWorkspaceId
-      ) {
-        return;
-      }
-
-      agentRuntimeRef.current =
-        null;
-
-      try {
-        await api.post(
-          `/workspaces/${runtimeWorkspaceId}/agent-runtime/stop`,
-          {
-            session_id: current.sessionId,
-          },
-        );
-      } catch {
-        // The backend TTL will expire this runtime if the page closes.
-      }
-    };
-
-    const sendHeartbeat = async () => {
-      if (cancelled || stopping) return;
-
-      const current =
-        agentRuntimeRef.current;
-
-      if (
-        !current ||
-        current.workspaceId !==
-          runtimeWorkspaceId
-      ) {
-        return;
-      }
-
-      try {
-        await api.post<AgentRuntimeResponse>(
-          `/workspaces/${runtimeWorkspaceId}/agent-runtime/heartbeat`,
-          {
-            session_id: current.sessionId,
-          },
-        );
-      } catch {
-        // A temporary failure is retried on the next heartbeat.
-      }
-    };
-
-    const startRuntime = async () => {
-      try {
-        const response =
-          await api.post<AgentRuntimeStartResponse>(
-            `/workspaces/${runtimeWorkspaceId}/agent-runtime/start`,
-            {},
-          );
-
-        if (
-          cancelled ||
-          agentRuntimeGeneration.current !==
-            generation
-        ) {
-          try {
-            await api.post(
-              `/workspaces/${runtimeWorkspaceId}/agent-runtime/stop`,
-              {
-                session_id: response.session_id,
-              },
-            );
-          } catch {
-            // The backend TTL handles an abandoned start request.
-          }
-
-          return;
-        }
-
-        agentRuntimeRef.current = {
-          workspaceId: runtimeWorkspaceId,
-          sessionId: response.session_id,
-        };
-
-        await sendHeartbeat();
-
-        heartbeatTimer = window.setInterval(
-          () => {
-            void sendHeartbeat();
-          },
-          AGENT_RUNTIME_HEARTBEAT_SECONDS *
-            1000,
-        );
-      } catch {
-        // Keep workspace navigation usable while the runtime endpoint is unavailable.
-      }
-    };
-
-    void startRuntime();
-
-    return () => {
-      cancelled = true;
-      void stopRuntime();
-    };
-  }, [
-    currentWorkspaceId,
-    mode,
-    user?.id,
-  ]);
+    if (mode !== "workspace" || !currentWorkspaceId || !user?.id) return;
+    return registerRuntimeWorkspace(user.id, currentWorkspaceId);
+  }, [currentWorkspaceId, mode, user?.id]);
 
   const currentWorkspace =
     useMemo<
@@ -1496,7 +1259,7 @@ export function WorkspaceProvider({
                 workspaceId &&
               item.membership
                 .status ===
-                "active",
+                "active" && item.workspace.is_active && item.workspace.status !== "archived",
           );
 
 

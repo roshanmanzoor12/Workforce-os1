@@ -13,6 +13,7 @@ services:
       API_PORT: "18001"
       API_V1_PREFIX: /api/v1
       WEB_URL: https://workspace.gronotix.com
+      WORKFORCE_WEB_URL: https://workspace.gronotix.com
       API_BASE_URL: https://workspace.gronotix.com
       CORS_ORIGINS: https://workspace.gronotix.com
       GOOGLE_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/oauth/google/callback

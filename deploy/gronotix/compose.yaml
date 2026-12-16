@@ -15,7 +15,7 @@ services:
       WEB_URL: https://workspace.gronotix.com
       API_BASE_URL: https://workspace.gronotix.com
       CORS_ORIGINS: https://workspace.gronotix.com
-      GOOGLE_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/google/callback
+      GOOGLE_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/oauth/google/callback
       GITHUB_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/github/callback
     volumes:
       - ./api_boundary.py:/srv/backend/api_boundary.py:ro

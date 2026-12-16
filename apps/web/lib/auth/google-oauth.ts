@@ -49,6 +49,10 @@ function getBackendApiBase(): string {
     );
   }
 
+  if (configured === "/backend" && typeof window !== "undefined") {
+    return window.location.origin + "/backend";
+  }
+
   /*
    * Current local WorkforceOS backend.
    *

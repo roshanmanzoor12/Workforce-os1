@@ -1,0 +1,9 @@
+**
+!backend/requirements.txt
+!backend/app/**/*.py
+!backend/migrations/**
+!backend/alembic*.ini
+!deploy/gronotix/start_api.py
+**/.env*
+**/__pycache__/
+!backend/app/modules/personal_account/assets/default-avatars.png

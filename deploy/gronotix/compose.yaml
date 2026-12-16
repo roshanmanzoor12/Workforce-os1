@@ -1,6 +1,7 @@
 name: gronotix-app
 services:
   backend:
+    command: ["python", "api_boundary.py"]
     build:
       context: ../..
       dockerfile: deploy/gronotix/api.Dockerfile
@@ -17,6 +18,7 @@ services:
       GOOGLE_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/google/callback
       GITHUB_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/github/callback
     volumes:
+      - ./api_boundary.py:/srv/backend/api_boundary.py:ro
       - type: bind
         source: ${WF_BACKEND_ENV:?Provide an absolute path to backend credentials}
         target: /run/backend.env

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$BackendEnv, [switch]$CheckOnly)
+param([string]$BackendEnv, [switch]$CheckOnly, [switch]$UseLocalImages)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 function Invoke-WorkspaceCompose {
@@ -30,13 +30,23 @@ if (!(Test-Path -LiteralPath $BackendEnv -PathType Leaf)) {
 }
 $env:WF_BACKEND_ENV = (Resolve-Path -LiteralPath $BackendEnv).Path.Replace('\','/')
 Invoke-WorkspaceCompose config --quiet
-Invoke-WorkspaceCompose build
+if (!$UseLocalImages) { Invoke-WorkspaceCompose build }
 Invoke-WorkspaceCompose run --rm --no-deps backend python start_api.py --check
 if ($CheckOnly) { return }
-Invoke-WorkspaceCompose up -d --wait --wait-timeout 180
+Invoke-WorkspaceCompose up -d --no-build --pull never --wait --wait-timeout 180
 foreach ($path in '/login','/backend/health/ready','/api/v1/health/live') {
     $status = curl.exe -sS --max-time 15 -o NUL -w '%{http_code}' "http://127.0.0.1:3001$path"
     Write-Host "$path HTTP $status"
     if ($status -ne '200') { throw 'Local verification failed. Keep tunnel routing unchanged.' }
 }
-Write-Host 'Local checks passed. Verify sign-in and permissions before changing Cloudflare.'
+Write-Host 'Workspace HTTP checks passed.'
+$probe = 'http://127.0.0.1:18001/api/v1/workspaces/00000000-0000-0000-0000-000000000001/api-key-auth/context'
+foreach ($check in @(
+    @{ Url = 'http://127.0.0.1:18001/'; Expected = '404' }
+    @{ Url = $probe; Expected = '401' }
+)) {
+    $status = curl.exe -sS --max-time 15 -o NUL -H 'Host: api.gronotix.com' -w '%{http_code}' $check.Url
+    Write-Host "API boundary HTTP $status (expected $($check.Expected))"
+    if ($status -ne $check.Expected) { throw 'API boundary check failed. Do not publish the API route.' }
+}
+Write-Host 'API boundary checks passed.'

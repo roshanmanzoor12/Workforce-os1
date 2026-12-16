@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
   ),
 
   experimental: {
+    ...(process.env.WF_DOCKER_BUILD === "1" ? { cpus: 2 } : {}),
     optimizePackageImports: [
       "lucide-react",
       "date-fns",
@@ -23,13 +24,13 @@ const nextConfig: NextConfig = {
   },
 
   async rewrites() {
+    const origin = process.env.WF_API_ORIGIN || "http://127.0.0.1:8001";
+    const destination = origin + "/api/v1/:path*";
     return [
-      {
-        source: "/backend/:path*",
-
-        destination:
-          "http://127.0.0.1:8001/api/v1/:path*",
-      },
+      { source: "/backend/:path*", destination },
+      ...(process.env.WF_API_ORIGIN
+        ? [{ source: "/api/v1/:path*", destination }]
+        : []),
     ];
   },
 

@@ -1,0 +1,15 @@
+**
+!apps/web/package*.json
+!apps/web/tsconfig.json
+!apps/web/next*.ts
+!apps/web/app/**
+!apps/web/components/**
+!apps/web/contexts/**
+!apps/web/hooks/**
+!apps/web/lib/**
+!apps/web/public/**
+!apps/web/services/**
+!apps/web/types/**
+**/.env*
+**/*.pem
+**/*.key

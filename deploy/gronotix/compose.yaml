@@ -1,0 +1,51 @@
+name: gronotix-app
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/gronotix/api.Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      DEV_CREATE_DEFAULT_ADMIN: "false"
+      API_PORT: "18001"
+      API_V1_PREFIX: /api/v1
+      WEB_URL: https://workspace.gronotix.com
+      API_BASE_URL: https://workspace.gronotix.com
+      CORS_ORIGINS: https://workspace.gronotix.com
+      GOOGLE_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/google/callback
+      GITHUB_REDIRECT_URI: https://workspace.gronotix.com/backend/auth/github/callback
+    volumes:
+      - type: bind
+        source: ${WF_BACKEND_ENV:?Provide an absolute path to backend credentials}
+        target: /run/backend.env
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [default, data]
+    ports: ["127.0.0.1:18001:18001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18001/api/v1/health/ready', timeout=6)"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 30s
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/gronotix/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:3001:3001"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/login',{redirect:'manual'}).then(r=>process.exit(r.status===200?0:1))"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+networks:
+  data:
+    external: true
+    name: ${WF_DATA_NETWORK:?Use the existing Gronotix Docker network}
